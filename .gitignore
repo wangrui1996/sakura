@@ -1,0 +1,16 @@
+
+server/vendor
+web/node_modules
+
+.vscode
+bin
+python
+temp
+design/
+web/dist
+
+
+ai_chat.txt
+cat_dir.sh
+proxy_file.txt
+.python-version
