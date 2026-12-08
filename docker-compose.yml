@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:16
+    container_name: sakura-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sakura
+      POSTGRES_USER: sakura
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sakura -d sakura"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  api:
+    container_name: sakura-api
+    build: ./server
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgresql://sakura:${DB_PASSWORD}@db:5432/sakura?sslmode=disable"
+      LISTEN_ADDR: 0.0.0.0:8080
+      MEDIA_ROOT: /media
+    volumes:
+      - ./media:/media:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    container_name: sakura-web
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-18085}:80"
+    depends_on:
+      - api
