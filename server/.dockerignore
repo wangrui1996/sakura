@@ -1,0 +1,11 @@
+
+# Go Modules vendor 不参与 Docker 构建
+vendor/
+
+# Git 文件
+.git/
+
+# 测试及构建产物
+*.test
+*.out
+coverage*
