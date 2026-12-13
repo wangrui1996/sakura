@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { auth } from './stores/auth.js'
 import { levels } from './utils/domain.js'
 const router = useRouter(), changing = ref(false), error = ref(''), mobile = ref(false)
-const links = [['/', '⌂', '学习首页'], ['/training/specialized', '◎', '专项训练'], ['/papers/mock', '▤', '模拟考试'], ['/papers/past', '▧', '历年真题'], ['/review/mistakes', '↻', '错题本'], ['/review/favorites', '☆', '收藏夹'], ['/history', '◷', '练习记录'], ['/statistics', '▥', '学习统计']]
+const links = [['/', '⌂', '学习首页'], ['/learning/vocabulary', '字', '词汇学习'], ['/learning/grammar', '文', '语法学习'], ['/training/specialized', '◎', '专项训练'], ['/papers/mock', '▤', '模拟考试'], ['/papers/past', '▧', '历年真题'], ['/review/mistakes', '↻', '错题本'], ['/review/favorites', '☆', '收藏夹'], ['/history', '◷', '练习记录'], ['/statistics', '▥', '学习统计']]
 async function changeLevel(e) { const previous = auth.level; changing.value = true; error.value = ''; try { await auth.changeLevel(e.target.value) } catch (err) { error.value = err.message; e.target.value = previous } finally { changing.value = false } }
 async function logout() { try { await auth.logout() } catch (e) { error.value = e.message } finally { await router.replace('/') } }
 </script>

@@ -1,6 +1,6 @@
 export const levels = ['N1', 'N2', 'N3', 'N4', 'N5']
 export const skills = { vocabulary: '文字词汇', grammar: '语法', reading: '阅读', listening: '听力' }
-export const modes = { specialized: '专项训练', mistakes: '错题训练', favorites: '收藏训练', mock_exam: '模拟考试', past_exam: '历年真题' }
+export const modes = { specialized: '专项训练', mistakes: '错题训练', favorites: '收藏训练', mock_exam: '模拟考试', past_exam: '历年真题', unit_practice: '单元练习', example_practice: '知识点例题' }
 export const results = { correct: '正确', wrong: '错误', unanswered: '未答' }
 export const isExam = mode => ['mock_exam', 'past_exam'].includes(mode)
 export const percent = (correct, total) => total ? (100 * correct / total).toFixed(1) + '%' : '—'

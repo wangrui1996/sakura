@@ -47,8 +47,12 @@ func TokenHash(r *http.Request) []byte {
 	return sum[:]
 }
 func (a API) Route(pattern string, private bool, h Handler) {
+	a.RouteLimit(pattern, private, 64<<10, h)
+}
+
+func (a API) RouteLimit(pattern string, private bool, limit int64, h Handler) {
 	a.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		req := Request{Request: r, DB: a.DB}
 		var err error
 		var out any
@@ -65,9 +69,12 @@ func (a API) Route(pattern string, private bool, h Handler) {
 		if err != nil {
 			status = 500
 			message := "服务暂时不可用"
+			var large *http.MaxBytesError
 			var f Failure
 			var pg *pgconn.PgError
 			switch {
+			case errors.As(err, &large):
+				status, message = 413, "请求体过大"
 			case errors.As(err, &f):
 				status, message = f.Status, f.Msg
 			case errors.Is(err, sql.ErrNoRows):

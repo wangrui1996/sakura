@@ -8,10 +8,18 @@ import AttemptView from './views/AttemptView.vue'
 import ReviewView from './views/ReviewView.vue'
 import HistoryView from './views/HistoryView.vue'
 import StatisticsView from './views/StatisticsView.vue'
+import LearningView from './views/LearningView.vue'
+import LearningUnitView from './views/LearningUnitView.vue'
+import LearningItemView from './views/LearningItemView.vue'
+import LearningCollectionView from './views/LearningCollectionView.vue'
 const routes = [
   { path: '/login', name: 'login', component: AuthView, meta: { authPage: true } },
   { path: '/register', name: 'register', component: AuthView, meta: { authPage: true } },
   { path: '/', name: 'home', component: HomeView, meta: { public: true } },
+  { path: '/learning/:skill(vocabulary|grammar)', name: 'learning', component: LearningView, meta: { public: true } },
+  { path: '/learning/units/:id(\\d+)', name: 'learning-unit', component: LearningUnitView, meta: { public: true } },
+  { path: '/learning/:skill(vocabulary|grammar)/items/:id(\\d+)', name: 'learning-item', component: LearningItemView, meta: { public: true } },
+  { path: '/learning/:skill(vocabulary|grammar)/my', name: 'learning-collection', component: LearningCollectionView },
   { path: '/papers/:kind(mock|past)', name: 'papers', component: PapersView, meta: { public: true } },
   { path: '/training/:mode(specialized)', name: 'training', component: TrainingView, meta: { public: true } },
   { path: '/training/:mode(mistakes|favorites)', name: 'personal-training', component: TrainingView },

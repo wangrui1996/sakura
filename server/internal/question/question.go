@@ -3,6 +3,7 @@ package question
 import (
 	p "sakura/server/internal/platform"
 	"strconv"
+	"strings"
 )
 
 func Register(a p.API) {
@@ -72,14 +73,21 @@ func list(r p.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	const filtered = `with filtered as (
-  select q.* from questions q join question_types t on t.code=q.type_code
-  where q.status='published' and q.level=$1 and ($2='' or t.skill=$2) and ($3='' or q.type_code=$3)
- )`
-	if v.Get("material_limit") != "" {
-		// 阅读按材料取题：同一篇文章的符合筛选条件的小题一起返回。
-		if skill != "" && skill != "reading" {
-			return nil, p.Bad("material_limit 仅适用于阅读")
+	var rawSources []string
+	if v.Has("sources") {
+		rawSources = strings.Split(v.Get("sources"), ",")
+	}
+	sources, err := Sources(rawSources)
+	if err != nil {
+		return nil, err
+	}
+	byMaterial := v.Get("material_limit") != ""
+	if byMaterial {
+		if skill == "" {
+			skill = "reading"
+		}
+		if skill != "reading" && skill != "listening" {
+			return nil, p.Bad("material_limit 仅适用于阅读或听力")
 		}
 		if v.Get("limit") != "" {
 			return nil, p.Bad("limit 与 material_limit 不可同时使用")
@@ -88,17 +96,9 @@ func list(r p.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return r.List(filtered+`, chosen as (
-   select coalesce(material_id,-id) as material_key,
-    case when $4::boolean then random() else 0::double precision end as sort_key
-   from filtered group by coalesce(material_id,-id)
-   order by sort_key, material_key limit $5 offset $6
-  ) select `+PublicColumns+` from filtered q
-  join chosen c on c.material_key=coalesce(q.material_id,-q.id)
-  order by c.sort_key,c.material_key,q.id`, level, "reading", typ, random, limit, offset)
 	}
-	return r.List(filtered+` select `+PublicColumns+` from filtered q
-  order by case when $4::boolean then random() else 0::double precision end,q.id limit $5 offset $6`, level, skill, typ, random, limit, offset)
+	return r.List(PracticeSQL+`SELECT `+PublicColumns+` FROM selection s JOIN questions q ON q.id=s.id ORDER BY s.pos`,
+		level, skill, typ, sources, random, limit, offset, byMaterial, []int64{})
 }
 
 func detail(r p.Request) (any, error) {

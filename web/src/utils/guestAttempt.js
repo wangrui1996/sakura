@@ -1,7 +1,7 @@
 import { isExam, canAnswer, sectionState } from './domain.js'
 
 // 游客作答只保存在当前页面所在的 JS 进程内，不使用数据库或持久化存储。
-export function createGuestAttempt({ level, mode, questions, paper, now = Date.now() }) {
+export function createGuestAttempt({ level, mode, questions, paper, filter, source: origin, now = Date.now() }) {
   const exam = isExam(mode)
   const source = exam ? paper?.items : questions
   if (!Array.isArray(source) || !source.length) throw new Error('没有符合条件的题目')
@@ -13,7 +13,7 @@ export function createGuestAttempt({ level, mode, questions, paper, now = Date.n
   }) : []
   if (exam && (!sections.length || source.some(q => !sections.some(s => s.id === q.section_id)))) throw new Error('试卷分段数据不完整')
   return {
-    level: exam ? paper.level : level, mode, status: 'active', sections,
+    level: exam ? paper.level : level, mode, ...(filter ? { practice_filter: filter } : {}), ...(mode === 'unit_practice' ? { unit_id: origin?.unit_id, paper_id: source[0].paper_id } : mode === 'example_practice' ? { vocabulary_id: origin?.vocabulary_id, grammar_id: origin?.grammar_id } : {}), status: 'active', sections,
     items: source.map((q, i) => ({
       ...q, id: exam ? q.paper_item_id : q.id, question_id: q.question_id ?? q.id,
       position: i + 1, selected_option_id: null, result: null,

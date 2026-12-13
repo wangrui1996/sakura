@@ -31,17 +31,10 @@ func Register(a p.API) {
 				}
 			}
 		}
-		return r.List(`select id,title,kind,level,exam_year,exam_month,version from papers p where `+publicPaper+` and level=$1 and ($2='' or kind=$2) and ($3::int is null or exam_year=$3) and ($4::int is null or exam_month=$4) order by exam_year desc nulls last,exam_month desc nulls last,id desc`, level, kind, year, month)
+		return r.List(`select id,title,kind,level,exam_year,exam_month,version from available_papers p where kind in ('past','mock') and level=$1 and ($2='' or kind=$2) and ($3::int is null or exam_year=$3) and ($4::int is null or exam_month=$4) order by exam_year desc nulls last,exam_month desc nulls last,id desc`, level, kind, year, month)
 	})
 	a.Route("GET /api/v1/papers/{id}", false, detail)
 }
-
-// 一旦卷内存在未公开题目，整卷暂不公开，避免返回残缺试卷或泄露归档内容。
-const publicPaper = `p.status='published' and not exists (
- select 1 from paper_sections s join paper_groups g on g.section_id=s.id
- join paper_items i on i.group_id=g.id join questions q on q.id=i.question_id
- where s.paper_id=p.id and q.status<>'published'
-)`
 
 func detail(r p.Request) (any, error) {
 	id, err := r.ID("id")
@@ -62,5 +55,5 @@ func detail(r p.Request) (any, error) {
    join paper_items i on i.group_id=g.id join questions q on q.id=i.question_id
    where s.paper_id=p.id and q.status='published'
   ) x), '[]'::jsonb)
- ) from papers p where p.id=$1 and `+publicPaper, id)
+ ) from available_papers p where p.id=$1 and p.kind in ('past','mock')`, id)
 }

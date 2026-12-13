@@ -61,7 +61,7 @@ func Register(a p.API) {
 		return found, e
 	})
 	a.Route("GET /api/v1/me/attempts", true, func(r p.Request) (any, error) {
-		return r.List("select id,level,mode,status,started_at,submitted_at from attempts where user_id=$1 order by id desc", r.User.ID)
+		return r.List("select id,level,mode,status,started_at,submitted_at,paper_id,unit_id,vocabulary_id,grammar_id,practice_filter from attempts where user_id=$1 order by id desc", r.User.ID)
 	})
 	a.Route("GET /api/v1/me/statistics", true, stats)
 }
