@@ -12,6 +12,9 @@ import (
 //go:embed *.sql
 var files embed.FS
 
+// 题型字典随服务版本发布，在每次启动时按原 SQL 顺序同步。
+const questionCatalog = "002_types.sql"
+
 func Apply(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -34,7 +37,7 @@ func Apply(ctx context.Context, db *sql.DB) error {
 		if err = tx.QueryRowContext(ctx, "select exists(select from schema_migrations where name=$1)", name).Scan(&applied); err != nil {
 			return err
 		}
-		if applied {
+		if applied && name != questionCatalog {
 			continue
 		}
 		body, err := files.ReadFile(name)
@@ -44,8 +47,10 @@ func Apply(ctx context.Context, db *sql.DB) error {
 		if _, err = tx.ExecContext(ctx, string(body)); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		if _, err = tx.ExecContext(ctx, "insert into schema_migrations values ($1)", name); err != nil {
-			return err
+		if !applied {
+			if _, err = tx.ExecContext(ctx, "insert into schema_migrations values ($1)", name); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()

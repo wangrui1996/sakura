@@ -16,7 +16,7 @@ async function toggle(row,field){const changed=await update(skill,row,field);if(
 onMounted(load);onBeforeUnmount(()=>seq++)
 </script>
 <template>
-  <div class="page-heading"><RouterLink :to="catalogPath(skill,level,auth.level)">← 返回单元列表</RouterLink><p class="eyebrow">MY LEARNING · {{level}}</p><h1>我的{{learningNames[skill]}}</h1><p>跨单元查看已学习、待学习及收藏的知识点。</p></div>
+  <div class="page-heading"><RouterLink :to="catalogPath(skill,level,auth.level)">← 返回单元列表</RouterLink><p class="eyebrow" lang="ja">学習ノート　{{level}}</p><h1>我的{{learningNames[skill]}}</h1><p>跨单元查看已学习、待学习及收藏的知识点。</p></div>
   <PageState :loading="loading" :error="error" @retry="load">
     <section class="panel learning-overview"><h2>学习进度</h2><p>已学习 {{learned}} / {{rows.length}} · 已收藏 {{favorites}}</p><progress :max="rows.length||1" :value="learned"></progress></section>
     <div class="panel filter-bar"><label>搜索<input v-model="search" placeholder="编号、日语、读音、中文"></label><label>学习状态<select v-model="state"><option v-for="(label,key) in stateOptions" :key="key" :value="key">{{label}}</option></select></label><span class="muted">{{filtered.length}} 项</span></div>

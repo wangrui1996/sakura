@@ -1,0 +1,23 @@
+<script setup>
+defineProps({name:String})
+const paths={
+  home:'M3 10 12 3l9 7v10H15v-7H9v7H3Z',
+  book:'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
+  text:'M4 4h16v4M12 4v12m-4 0h8M4 20h16',
+  target:'M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 6-6m0-4v4h4',
+  retry:'M3 10a9 9 0 1 1 1 7M3 4v6h6m0 0 6 6m0-6-6 6',
+  paper:'M5 2h9l5 5v15H5ZM14 2v6h5M8 12h8m-8 4h6',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2',
+  star:'m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1Z',
+  history:'M3 10a9 9 0 1 1 1 7M3 4v6h6m3-3v5l3 2',
+  chart:'M3 3v18h18M8 16v-4m5 4V5m5 11V9',
+  settings:'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0m6 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0m-6 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  menu:'M3 5h18M3 12h18M3 19h18', close:'M5 5l14 14M5 19 19 5',
+  down:'m6 9 6 6 6-6', collapse:'M3 4h18v16H3ZM9 4v16m8-11-3 3 3 3',
+  expand:'M3 4h18v16H3ZM9 4v16m5-11 3 3-3 3',
+}
+</script>
+<template>
+  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path :d="paths[name]"/></svg>
+</template>

@@ -6,9 +6,8 @@ export const isExam = mode => ['mock_exam', 'past_exam'].includes(mode)
 export const percent = (correct, total) => total ? (100 * correct / total).toFixed(1) + '%' : '—'
 export function dateText(value) { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—' }
 export function duration(ms) { const n = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(n / 3600) ? String(Math.floor(n / 3600)).padStart(2,'0') + ':' : ''}${String(Math.floor(n / 60) % 60).padStart(2,'0')}:${String(n % 60).padStart(2,'0')}` }
-export function sectionState(section, now = Date.now()) { if (now < Date.parse(section.started_at)) return 'pending'; if (now >= Date.parse(section.deadline_at)) return 'closed'; return 'open' }
-export function canAnswer(attempt, item, now = Date.now()) { if (!attempt || !item || attempt.status !== 'active' || item.result != null) return false; if (!isExam(attempt.mode)) return true; const s = attempt.sections.find(s => s.paper_section_id === item.section_id); return !!s && sectionState(s, now) === 'open' }
-export function sectionSignature(sections, now) { return sections.map(s => `${s.id}:${sectionState(s, now)}`).join('|') }
+export function canAnswer(attempt, item) {
+  return !!item && attempt?.status === 'active' && item.result == null
+}
 export function chooseNumber(item, option, index) { return option.source_no ?? index + 1 }
-export function trainingInput(mode, skill, type, limit) { return { mode, skill, type_code: type, limit: Number(limit) } }
 export function clipBounds(media, durationSeconds) { const start = (media.start_ms ?? 0) / 1000; const end = Math.min(media.end_ms == null ? Infinity : media.end_ms / 1000, Number.isFinite(durationSeconds) ? durationSeconds : Infinity); return { start, end } }

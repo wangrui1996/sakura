@@ -29,7 +29,7 @@ func Register(a p.API, root string) {
  join questions q on q.material_id=mm.material_id join attempt_items ai on ai.question_id=q.id join attempts a on a.id=ai.attempt_id
  left join paper_items pi on pi.id=ai.paper_item_id left join paper_groups g on g.id=pi.group_id
  left join attempt_sections sec on sec.attempt_id=a.id and sec.paper_section_id=g.section_id
- join user_sessions s on s.user_id=a.user_id where ma.id=$1 and s.token_hash=$2 and s.expires_at>now() and (sec.id is null or sec.started_at<=now() or a.status='submitted') and (mm.role<>'subtitle' or ai.result is not null) limit 1`, id, p.TokenHash(r)).Scan(&key, &mime)
+ join user_sessions s on s.user_id=a.user_id where ma.id=$1 and s.token_hash=$2 and s.expires_at>now() and (sec.id is null or (sec.started_at is not null and sec.submitted_at is null) or a.status='submitted') and (mm.role<>'subtitle' or ai.result is not null) limit 1`, id, p.TokenHash(r)).Scan(&key, &mime)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)

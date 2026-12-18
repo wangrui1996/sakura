@@ -24,7 +24,13 @@ INSERT INTO question_types (code, skill, name_ja, name_zh) VALUES
     ('listening_summary', 'listening', '概要理解', '概要理解'),
     ('listening_utterance', 'listening', '発話表現', '发话表现'),
     ('listening_quick_response', 'listening', '即時応答', '即时应答'),
-    ('listening_integrated', 'listening', '統合理解', '综合理解');
+    ('listening_integrated', 'listening', '統合理解', '综合理解')
+ON CONFLICT (code) DO UPDATE
+SET skill = EXCLUDED.skill,
+    name_ja = EXCLUDED.name_ja,
+    name_zh = EXCLUDED.name_zh
+WHERE (question_types.skill, question_types.name_ja, question_types.name_zh)
+      IS DISTINCT FROM (EXCLUDED.skill, EXCLUDED.name_ja, EXCLUDED.name_zh);
 
 -- 等级与题型的适用关系。按能力分类排列，便于逐项核对。
 INSERT INTO level_question_types (level, type_code) VALUES
@@ -81,6 +87,7 @@ INSERT INTO level_question_types (level, type_code) VALUES
     ('N4', 'reading_medium'),
     ('N5', 'reading_medium'),
     ('N1', 'reading_long'),
+    ('N2', 'reading_long'),
     ('N3', 'reading_long'),
     ('N1', 'reading_integrated'),
     ('N2', 'reading_integrated'),
@@ -114,4 +121,5 @@ INSERT INTO level_question_types (level, type_code) VALUES
     ('N4', 'listening_quick_response'),
     ('N5', 'listening_quick_response'),
     ('N1', 'listening_integrated'),
-    ('N2', 'listening_integrated');
+    ('N2', 'listening_integrated')
+ON CONFLICT (level, type_code) DO NOTHING;

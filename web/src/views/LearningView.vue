@@ -16,7 +16,7 @@ onMounted(load)
 onBeforeUnmount(()=>seq++)
 </script>
 <template>
-  <div class="page-heading"><p class="eyebrow">TEXTBOOK LEARNING · {{level}}</p><h1>{{level}} {{learningNames[skill]}}</h1><p>按教材顺序学习知识点，再通过单元练习巩固。单元可自由选择。</p><p v-if="level!==auth.level">正在浏览 {{level}}，目标等级为 {{auth.level}}。 <RouterLink :to="`/learning/${skill}`">返回目标等级</RouterLink></p></div>
+  <div class="page-heading"><p class="eyebrow" lang="ja">{{skill==='vocabulary'?'語彙':'文法'}}　{{level}}</p><h1>{{level}} {{learningNames[skill]}}</h1><p>按教材顺序学习知识点，再通过单元练习巩固。单元可自由选择。</p><p v-if="level!==auth.level">正在浏览 {{level}}，目标等级为 {{auth.level}}。 <RouterLink :to="`/learning/${skill}`">返回目标等级</RouterLink></p></div>
   <div class="learning-actions">
     <RouterLink class="secondary button" :class="{'learning-selected':skill==='vocabulary'}" :to="catalogPath('vocabulary',level,auth.level)">词汇学习</RouterLink>
     <RouterLink class="secondary button" :class="{'learning-selected':skill==='grammar'}" :to="catalogPath('grammar',level,auth.level)">语法学习</RouterLink>
@@ -28,7 +28,7 @@ onBeforeUnmount(()=>seq++)
     <div class="card-grid learning-unit-grid">
       <article class="panel learning-unit-card" v-for="unit in rows" :key="unit.id">
         <div class="section-heading"><span class="pill">单元 {{unit.position}}</span><span v-if="personal && unit.is_completed" class="learning-completed">✓ 已完成</span></div>
-        <h2>{{unit.title}}</h2><p v-if="unit.description" class="pre muted">{{unit.description}}</p>
+        <h2 lang="ja">{{unit.title}}</h2><p v-if="unit.description" class="pre muted">{{unit.description}}</p>
         <p class="muted">{{unit.item_count}} 个知识点 · {{unit.question_count}} 道练习题</p>
         <template v-if="personal"><small>已学习 {{unit.learned_count}} / {{unit.item_count}} · 收藏 {{unit.favorite_count}}</small><progress :max="unit.item_count||1" :value="unit.learned_count"></progress><small>单元练习 {{unit.practice_count}} 次 · 最近正确率 {{unit.latest_accuracy_percent==null?'—':unit.latest_accuracy_percent+'%'}}</small></template>
         <RouterLink class="primary button" :to="unitPath(unit.id)">进入单元 →</RouterLink>

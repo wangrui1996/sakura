@@ -1,27 +1,33 @@
 -- 输入：$1 为作答记录 ID，$2 为登录用户 ID。
 WITH current_attempt AS (
-    SELECT *
-    FROM attempts
-    WHERE id = $1 AND user_id = $2
+    SELECT a.*, p.title AS paper_title, p.exam_year, p.exam_month, clock_timestamp() AS server_now
+    FROM attempts a LEFT JOIN papers p ON p.id=a.paper_id
+    WHERE a.id = $1 AND a.user_id = $2
 ),
 
--- 考试可以先返回各分段的时间安排，题目则要等该分段开始才开放。
+-- 仅当前已开始且未提交的阶段可以作答，建议时长不影响访问。
 sections AS (
-    SELECT section.*, paper_section.title, paper_section.position AS sort_position
+    SELECT section.*, paper_section.title, paper_section.duration_seconds, paper_section.position AS sort_position
     FROM current_attempt AS attempt
     JOIN attempt_sections AS section ON section.attempt_id = attempt.id
     JOIN paper_sections AS paper_section ON paper_section.id = section.paper_section_id
 ),
-visible_items AS (
-    SELECT item.*, grp.section_id, grp.label, grp.instructions, paper_item.item_no
+all_visible AS (
+    SELECT item.*, grp.id AS group_id, grp.section_id, grp.label, grp.instructions, paper_item.item_no,
+           row_number() OVER (PARTITION BY grp.section_id ORDER BY item.position, item.id) AS section_no
     FROM current_attempt AS attempt
     JOIN attempt_items AS item ON item.attempt_id = attempt.id
     LEFT JOIN paper_items AS paper_item ON paper_item.id = item.paper_item_id
     LEFT JOIN paper_groups AS grp ON grp.id = paper_item.group_id
-    LEFT JOIN sections AS section ON section.paper_section_id = grp.section_id
-    WHERE section.id IS NULL
-       OR section.started_at <= now()
-       OR attempt.status = 'submitted'
+    WHERE attempt.status = 'submitted' OR attempt.mode NOT IN ('past_exam','mock_exam')
+       OR EXISTS (SELECT 1 FROM sections s WHERE s.paper_section_id=grp.section_id
+                   AND s.started_at IS NOT NULL AND s.submitted_at IS NULL)
+),
+
+-- 先分页，再读取选项、媒体、正文。$4 为 0 时仅同步答题卡，NULL 用于练习或复盘。
+visible_items AS (
+    SELECT * FROM all_visible ORDER BY position, id
+    LIMIT $4::int OFFSET $3::int
 ),
 
 -- 选项使用开练时保存的顺序，同一道题在不同练习中可以有不同的展示顺序。
@@ -44,7 +50,8 @@ item_media AS (
                    'asset_id', media.asset_id,
                    'role',     media.role,
                    'start_ms', media.start_ms,
-                   'end_ms',   media.end_ms
+                   'end_ms',   media.end_ms,
+                   'duration_ms', (SELECT duration_ms FROM media_assets WHERE id=media.asset_id)
                ) ORDER BY media.position
            ) AS media
     FROM visible_items AS item
@@ -56,7 +63,8 @@ item_media AS (
 
 -- 一行对应一题；列名即接口字段名。已判分的题额外附带答案和原文。
 item_details AS (
-    SELECT item.id, item.position, item.question_id, question.type_code,
+    SELECT EXISTS(SELECT FROM user_favorites f WHERE f.user_id=$2 AND f.question_id=item.question_id) AS favorite, item.id, item.position, item.section_no, item.question_id, question.type_code, (SELECT skill FROM question_types WHERE code=question.type_code) AS skill,
+           item.group_id, question.material_id,
            item.section_id, item.label AS "group", item.instructions, item.item_no,
            question.prompt, question.presentation, item.selected_option_id, item.result,
            CASE WHEN material.id IS NOT NULL THEN jsonb_build_object(
@@ -77,7 +85,7 @@ item_details AS (
     LEFT JOIN item_media ON item_media.item_id = item.id
 ),
 
--- 总题数覆盖整次作答，包括尚未开放的分段。
+-- 统计整卷，不受当前分页影响。
 summary AS (
     SELECT count(*) AS total,
            count(*) FILTER (WHERE item.result = 'correct') AS correct,
@@ -93,9 +101,28 @@ SELECT to_jsonb(attempt) || jsonb_build_object(
         FROM sections AS section
     ), '[]'::jsonb),
     'items', coalesce((
-        SELECT jsonb_agg((to_jsonb(item) - 'review_fields') || item.review_fields ORDER BY item.position)
+        SELECT jsonb_agg(
+            (to_jsonb(item) - 'review_fields') || item.review_fields
+            ORDER BY item.position, item.id)
         FROM item_details AS item
     ), '[]'::jsonb),
     'summary', (SELECT to_jsonb(summary) FROM summary)
-)
+) || CASE WHEN $4::int IS NULL OR attempt.practice_filter ? 'scope' THEN '{}'::jsonb ELSE jsonb_build_object(
+    'item_index', coalesce((
+        SELECT jsonb_agg(jsonb_build_object(
+            'id', i.id, 'position', i.position, 'section_id', i.section_id, 'skill', (SELECT skill FROM question_types WHERE code=q.type_code),
+            'section_no', i.section_no, 'group_id', i.group_id, 'group', i.label, 'item_no', i.item_no,
+            'selected_option_id', i.selected_option_id,
+            'audio_clips', (
+                SELECT jsonb_agg(jsonb_build_object(
+                    'asset_id', m.asset_id, 'start_ms', m.start_ms,
+                    'end_ms', m.end_ms, 'duration_ms', a.duration_ms
+                ) ORDER BY m.position)
+                FROM material_media m JOIN media_assets a ON a.id = m.asset_id
+                WHERE m.material_id = q.material_id AND m.role = 'audio'
+            )
+        ) ORDER BY i.position, i.id)
+        FROM all_visible i JOIN questions q ON q.id = i.question_id
+    ), '[]'::jsonb)
+) END
 FROM current_attempt AS attempt;

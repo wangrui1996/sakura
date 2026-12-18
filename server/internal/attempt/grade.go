@@ -39,10 +39,24 @@ func answer(r p.Request) (any, error) {
 		if e != nil {
 			return e
 		}
-		var valid, open bool
+		if exam(mode) {
+			var open bool
+			e = tx.QueryRowContext(r.Context(), `select exists (
+    select 1 from attempt_items i join paper_items pi on pi.id=i.paper_item_id
+    join paper_groups g on g.id=pi.group_id
+    join attempt_sections s on s.attempt_id=i.attempt_id and s.paper_section_id=g.section_id
+    where i.attempt_id=$1 and i.id=$2 and s.started_at is not null and s.submitted_at is null)`, id, item).Scan(&open)
+			if e != nil {
+				return e
+			}
+			if !open {
+				return p.Conflict("仅可修改当前阶段的答案")
+			}
+		}
+		var valid bool
 		var previous sql.NullInt64
-		e = tx.QueryRowContext(r.Context(), `select $3=any(i.option_order),i.selected_option_id,i.result,(s.id is null or (clock_timestamp()>=s.started_at and clock_timestamp()<s.deadline_at))
- from attempt_items i left join paper_items pi on pi.id=i.paper_item_id left join paper_groups g on g.id=pi.group_id left join attempt_sections s on s.paper_section_id=g.section_id and s.attempt_id=i.attempt_id where i.attempt_id=$1 and i.id=$2`, id, item, b.Option).Scan(&valid, &previous, &result, &open)
+		e = tx.QueryRowContext(r.Context(), `select $3=any(i.option_order),i.selected_option_id,i.result
+ from attempt_items i where i.attempt_id=$1 and i.id=$2`, id, item, b.Option).Scan(&valid, &previous, &result)
 		if e != nil {
 			return e
 		}
@@ -52,7 +66,7 @@ func answer(r p.Request) (any, error) {
 		if previous.Valid && previous.Int64 == b.Option {
 			return nil
 		}
-		if status != "active" || result.Valid || !open {
+		if status != "active" || result.Valid {
 			return p.Conflict("本题已锁定")
 		}
 		_, e = tx.ExecContext(r.Context(), "update attempt_items set selected_option_id=$1,answered_at=now() where id=$2", b.Option, item)
@@ -65,13 +79,19 @@ func answer(r p.Request) (any, error) {
 		if e = grade(r, tx, id, item); e != nil {
 			return e
 		}
-		return tx.QueryRowContext(r.Context(), "select result from attempt_items where id=$1", item).Scan(&result)
+		if e = tx.QueryRowContext(r.Context(), "select result from attempt_items where id=$1", item).Scan(&result); e != nil {
+			return e
+		}
+		if result.String == "correct" {
+			_, e = tx.ExecContext(r.Context(), `update user_mistakes set resolved_at=now() where user_id=$1 and question_id=(select question_id from attempt_items where id=$2) and resolved_at is null`, r.User.ID, item)
+		}
+		return e
 	})
-	var value any
-	if result.Valid {
-		value = result.String
+	if e == nil && result.Valid {
+		return p.Object(r.Context(), r.DB, `select jsonb_build_object('result',i.result,'correct_option_id',i.correct_option_id,'explanation',q.explanation,'transcript',m.transcript)
+ from attempt_items i join questions q on q.id=i.question_id left join materials m on m.id=q.material_id where i.id=$1`, item)
 	}
-	return map[string]any{"result": value}, e
+	return map[string]any{"result": nil}, e
 }
 func submit(r p.Request) (any, error) {
 	id, e := r.ID("id")
@@ -79,18 +99,77 @@ func submit(r p.Request) (any, error) {
 		return nil, e
 	}
 	e = r.Tx(func(tx *sql.Tx) error {
-		_, status, e := locked(r, tx, id)
+		mode, status, e := locked(r, tx, id)
 		if e != nil || status == "submitted" {
 			return e
 		}
-		if e = grade(r, tx, id, nil); e != nil {
-			return e
+		if mode == "specialized" || mode == "mistakes" || mode == "favorites" {
+			return p.Conflict("请使用结束练习接口")
 		}
-		_, e = tx.ExecContext(r.Context(), "update attempts set status='submitted',submitted_at=now() where id=$1", id)
-		return e
+		if exam(mode) {
+			return p.Conflict("请按阶段提交考试")
+		}
+		return finish(r, tx, id)
 	})
 	if e != nil {
 		return nil, e
 	}
 	return detail(r)
+}
+
+func finish(r p.Request, tx *sql.Tx, id int64) error {
+	if e := grade(r, tx, id, nil); e != nil {
+		return e
+	}
+	_, e := tx.ExecContext(r.Context(), "update attempts set status='submitted',submitted_at=clock_timestamp() where id=$1", id)
+	return e
+}
+
+// 与答题共用考试记录行锁，确保最后一次提交和整卷判分在同一事务中完成。
+func changeSection(submitting bool) func(p.Request) (any, error) {
+	return func(r p.Request) (any, error) {
+		id, e := r.ID("id")
+		if e != nil {
+			return nil, e
+		}
+		section, e := r.ID("section")
+		if e != nil {
+			return nil, e
+		}
+		e = r.Tx(func(tx *sql.Tx) error {
+			mode, status, e := locked(r, tx, id)
+			if e != nil {
+				return e
+			}
+			if !exam(mode) || status != "active" {
+				return p.Conflict("考试未在进行中")
+			}
+			var next int64
+			var started, last bool
+			e = tx.QueryRowContext(r.Context(), `select s.paper_section_id,s.started_at is not null,count(*) over()=1
+ from attempt_sections s join paper_sections ps on ps.id=s.paper_section_id
+ where s.attempt_id=$1 and s.submitted_at is null order by ps.position limit 1`, id).Scan(&next, &started, &last)
+			if e != nil {
+				return e
+			}
+			if next != section || started != submitting {
+				return p.Conflict("考试阶段已变化，请刷新")
+			}
+			query := "update attempt_sections set started_at=clock_timestamp() where attempt_id=$1 and paper_section_id=$2"
+			if submitting {
+				query = "update attempt_sections set submitted_at=clock_timestamp() where attempt_id=$1 and paper_section_id=$2"
+			}
+			if _, e = tx.ExecContext(r.Context(), query, id, section); e != nil {
+				return e
+			}
+			if submitting && last {
+				return finish(r, tx, id)
+			}
+			return nil
+		})
+		if e != nil {
+			return nil, e
+		}
+		return detail(r)
+	}
 }

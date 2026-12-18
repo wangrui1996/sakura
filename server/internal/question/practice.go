@@ -6,10 +6,15 @@ import (
 	"slices"
 )
 
-// PracticeSQL 由公开目录与创建专项答卷共用，调用方从 selection 读取 id、pos。
+// 目录与连续练习复用来源判定及材料分组。
 //
 //go:embed practice.sql
-var PracticeSQL string
+var catalogSQL string
+
+//go:embed pool.sql
+var PoolSQL string
+
+var PracticeSQL = PoolSQL + catalogSQL
 
 func Sources(values []string) ([]string, error) {
 	if values == nil {

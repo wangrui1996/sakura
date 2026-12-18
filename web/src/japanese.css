@@ -1,0 +1,19 @@
+:root{--mincho:"Yu Mincho","Hiragino Mincho ProN","Noto Serif CJK JP","Noto Serif JP","MS Mincho",serif;}
+:is(.exam-paper,.study-paper,.learning-detail,.learning-list,.review-row,.learning-unit-card,.page-heading) [lang="ja"]{font-family:var(--mincho);line-break:strict}
+.question-panel .material{background:none;border:0;border-radius:0;padding:10px 0 16px;line-height:2;min-width:0}
+.question-panel .material-text{line-height:2.05;text-align:justify;line-break:strict}
+.question-panel .material-text .blank{display:inline-block;line-height:1.45;border:1px solid;padding:0 .45em;margin:0 .2em}
+.study-paper .media-block:has(.audio-head){padding:16px;background:#f4f3ff;border:1px solid #deddf4;border-radius:10px;font-family:inherit}
+.study-paper .audio-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.study-paper .media-block input[type=range]{width:100%;min-width:0;accent-color:#5253ae}
+.study-paper .audio-head strong{color:#44478a}
+@media(max-width:680px){.question-panel .material-text{font-size:17px}.study-paper .media-block:has(.audio-head){padding:10px}}
+
+/* 真题和连续练习共用纸面，以及回看材料时的吸顶偏移。 */
+.exam-paper{min-width:0;background:white;color:#202525;padding:10px clamp(16px,4vw,54px) 44px;box-shadow:0 2px 12px #20382f0d}
+.exam-paper article{padding:16px 0;gap:8px;min-width:0;overflow-wrap:anywhere;scroll-margin-top:calc(12px + var(--exam-height) + var(--dock-height,0px))}
+.exam-paper article.listening{padding-inline:14px;margin-inline:-14px}
+@media(max-width:680px){.exam-paper article{padding-block:12px}}
+.paper-frame .audio-dock{position:sticky;top:var(--exam-height);padding:6px 0 10px;z-index:4;background:#f7f7f2}
+.paper-frame article.listening{background:#f1f2ff;border-color:#b6b9ed;box-shadow:inset 4px 0 #4e52bb}
+.paper-frame .audio-dock .listening{background:#f2f1ff;border-color:#dad8fa}

@@ -10,8 +10,8 @@ defineEmits(['toggle'])
         <span class="learning-number mono">{{row.source_no}}</span>
         <div class="learning-row-text">
           <small v-if="showUnit">{{row.unit_title}}</small>
-          <strong lang="ja">{{row.word || row.pattern}}</strong>
-          <small v-if="row.reading || row.accent || row.part_of_speech" lang="ja">{{[row.reading,row.accent,row.part_of_speech].filter(Boolean).join(' · ')}}</small>
+          <div class="entry-line"><strong lang="ja">{{row.word || row.pattern}}</strong>
+          <small v-if="row.reading || row.accent || row.part_of_speech" lang="ja">{{[row.reading,row.accent,row.part_of_speech].filter(Boolean).join(' · ')}}</small></div>
           <span class="learning-meaning">{{row.meaning}}</span>
         </div>
       </RouterLink>
@@ -22,3 +22,11 @@ defineEmits(['toggle'])
     </div>
   </div>
 </template>
+
+<style scoped>
+.learning-list{border-radius:6px}
+.entry-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 14px}
+.entry-line strong{font-size:22px}
+.entry-line small{font-size:16px;color:#50695d}
+.learning-meaning{line-height:1.8;white-space:pre-line}
+</style>

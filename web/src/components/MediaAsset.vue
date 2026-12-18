@@ -115,11 +115,23 @@ watch(() => props.disabled, disabled => {
   if (disabled) audio.value?.pause()
   else prepareAudio()
 })
-onMounted(() => {
+const mediaBlock = ref(null)
+let observer
+function prepareMedia() {
+  observer?.disconnect()
+  if (disposed) return
   if (props.media.role === 'image') loadBlob()
   else prepareAudio()
+}
+onMounted(() => {
+  if (!props.exam || typeof IntersectionObserver === 'undefined') return prepareMedia()
+  observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) prepareMedia()
+  }, { rootMargin: '450px 0px' })
+  observer.observe(mediaBlock.value)
 })
 onBeforeUnmount(() => {
+  observer?.disconnect()
   disposed = true
   controller?.abort()
   const a = audio.value
@@ -133,12 +145,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="media-block">
+  <div ref="mediaBlock" class="media-block">
     <template v-if="media.role === 'audio'">
       <div class="audio-head">
         <span class="tile-icon small">♫</span>
         <div>
-          <strong>听力音频</strong>
+          <strong lang="ja">聴解</strong>
           <small v-if="media.start_ms != null">原音频 {{ duration(media.start_ms) }} – {{ duration(media.end_ms) }}</small>
         </div>
       </div>

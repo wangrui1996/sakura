@@ -61,7 +61,7 @@ func Register(a p.API) {
 		return found, e
 	})
 	a.Route("GET /api/v1/me/attempts", true, func(r p.Request) (any, error) {
-		return r.List("select id,level,mode,status,started_at,submitted_at,paper_id,unit_id,vocabulary_id,grammar_id,practice_filter from attempts where user_id=$1 order by id desc", r.User.ID)
+		return r.List("select id,level,mode,status,started_at,submitted_at,paper_id,unit_id,vocabulary_id,grammar_id,practice_filter from attempts a where user_id=$1 and (not coalesce(practice_filter ? 'scope',false) or exists(select from attempt_items i where i.attempt_id=a.id and i.result is not null)) order by id desc", r.User.ID)
 	})
 	a.Route("GET /api/v1/me/statistics", true, stats)
 }
@@ -77,6 +77,6 @@ func stats(r p.Request) (any, error) {
 	return r.List(`select a.level,a.mode,t.skill,t.code type_code,count(*) total,count(*) filter(where i.result='correct') correct,count(*) filter(where i.result='wrong') wrong,count(*) filter(where i.result='unanswered') unanswered,
  round(100.0*count(*) filter(where i.result='correct')/count(*),2) accuracy_percent
  from attempts a join attempt_items i on i.attempt_id=a.id join questions q on q.id=i.question_id join question_types t on t.code=q.type_code
- where a.user_id=$1 and a.level=$2 and a.status='submitted' and ($3='' or a.mode=$3) and ($4='' or t.skill=$4) and ($5='' or t.code=$5)
+ where a.user_id=$1 and a.level=$2 and (a.status='submitted' or (a.practice_filter ? 'scope' and i.result is not null)) and ($3='' or a.mode=$3) and ($4='' or t.skill=$4) and ($5='' or t.code=$5)
  group by grouping sets ((a.level,a.mode,t.skill,t.code),(a.level)) order by a.mode nulls first,t.skill,t.code`, r.User.ID, level, v.Get("mode"), v.Get("skill"), v.Get("type_code"))
 }

@@ -1,10 +1,10 @@
 package admin
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	p "sakura/server/internal/platform"
-	"strconv"
 	"strings"
 )
 
@@ -91,6 +91,9 @@ func (d *importer) question(q question) error {
 	var skill string
 	if err := d.row(`select t.skill from level_question_types l join question_types t on t.code=l.type_code
  where l.level=$1 and l.type_code=$2`, d.level, q.Type).Scan(&skill); err != nil {
+		if err == sql.ErrNoRows {
+			return p.Bad("等级 " + d.level + " 未配置题型 " + q.Type)
+		}
 		return err
 	}
 	var mid any
@@ -112,14 +115,6 @@ func (d *importer) question(q question) error {
 	}
 	if q.Presentation == nil {
 		q.Presentation = map[string]any{}
-	}
-	// 旧版听力脚本只在 presentation 中保存批次题号。多条匹配时唯一约束使整批回滚。
-	if skill == "listening" && q.Presentation["import_key"] == q.Code {
-		if err := d.exec(`update questions set import_code=$1
-    where import_code is null and level=$2 and type_code=$3 and presentation->>'import_key'=$1`,
-			q.Code, d.level, q.Type); err != nil {
-			return err
-		}
 	}
 	var id int64
 	var current string
@@ -159,25 +154,15 @@ func (d *importer) question(q question) error {
 	return d.exec("update questions set status='published' where id=$1 and status='draft'", id)
 }
 
-// 只引用已有题时无需再次提供题干。旧题也可以通过 #数字 ID 引用。
+// 试卷及知识点统一通过稳定的题目编码建立关联。
 func (d *importer) resolve(code, skill string) (int64, error) {
 	var id int64
-	if !valid(code) {
-		return 0, p.Bad("无效题目引用")
-	}
-	column := "q.import_code"
-	var ref any = code
-	if strings.HasPrefix(code, "#") {
-		n, e := strconv.ParseInt(code[1:], 10, 64)
-		if e != nil || n <= 0 {
-			return 0, p.Bad("无效的旧题 ID")
-		}
-		column = "q.id"
-		ref = n
+	if !valid(code) || strings.HasPrefix(code, "#") {
+		return 0, p.Bad("题目引用必须填写导入编码")
 	}
 	err := d.row(`select q.id from questions q join question_types t on t.code=q.type_code
- where `+column+`=$1 and q.level=$2 and q.status='published'
- and ($3='' or t.skill=$3)`, ref, d.level, skill).Scan(&id)
+ where q.import_code=$1 and q.level=$2 and q.status='published'
+ and ($3='' or t.skill=$3)`, code, d.level, skill).Scan(&id)
 	if err != nil {
 		return 0, at("题目 "+code, err)
 	}

@@ -13,6 +13,7 @@ import LearningUnitView from './views/LearningUnitView.vue'
 import LearningItemView from './views/LearningItemView.vue'
 import LearningCollectionView from './views/LearningCollectionView.vue'
 const routes = [
+  { path: '/settings', name: 'settings', component: () => import('./views/SettingsView.vue'), meta: { public:true } },
   { path: '/login', name: 'login', component: AuthView, meta: { authPage: true } },
   { path: '/register', name: 'register', component: AuthView, meta: { authPage: true } },
   { path: '/', name: 'home', component: HomeView, meta: { public: true } },
@@ -23,9 +24,9 @@ const routes = [
   { path: '/papers/:kind(mock|past)', name: 'papers', component: PapersView, meta: { public: true } },
   { path: '/training/:mode(specialized)', name: 'training', component: TrainingView, meta: { public: true } },
   { path: '/training/:mode(mistakes|favorites)', name: 'personal-training', component: TrainingView },
-  { path: '/guest/practice', name: 'guest-practice', component: AttemptView, meta: { public: true } },
-  { path: '/attempts/:id(\\d+)', name: 'attempt', component: AttemptView },
-  { path: '/attempts/:id(\\d+)/result', name: 'result', component: AttemptView },
+  { path: '/guest/practice', name: 'guest-practice', component: AttemptView, meta: { public: true, attempt:true } },
+  { path: '/attempts/:id(\\d+)', name: 'attempt', component: AttemptView, meta: { attempt:true } },
+  { path: '/attempts/:id(\\d+)/result', name: 'result', component: AttemptView, meta: { attempt:true } },
   { path: '/review/:kind(mistakes|favorites)', name: 'review', component: ReviewView },
   { path: '/history', name: 'history', component: HistoryView },
   { path: '/statistics', name: 'statistics', component: StatisticsView },

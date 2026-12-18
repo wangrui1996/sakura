@@ -1,59 +1,21 @@
-import { levels, skills, trainingInput } from './domain.js'
+import { skills } from './domain.js'
 
-export const sourceNames = {
-  independent: '独立练习题', example: '知识点例题', unit: '单元练习',
-  past: '历年真题', mock: '模拟试卷',
+export const scopes = {smart:'智能练习',all:'全部题目',new:'未做题目',wrong:'答错题目',exclude_correct:'排除已答对',favorites:'收藏题目'}
+export const orders = {random:'随机顺序',sequence:'顺序练习',errors:'错题优先'}
+export function practiceSettings(input={},personal=false,mode='specialized'){
+  const skill=Object.hasOwn(skills,input.skill)?input.skill:mode==='specialized'?'vocabulary':''
+  const order=Object.hasOwn(orders,input.order) && (personal || input.order!=='errors')?input.order:'random'
+  const scope=mode==='mistakes'?'pending':mode==='favorites'?'favorites':
+    !personal?'all':Object.hasOwn(scopes,input.scope)?input.scope:'smart'
+  return {skill,type_code:typeof input.type_code==='string'?input.type_code:'',order,scope}
 }
-export const defaultSources = ['independent', 'example', 'unit']
-export const usesMaterials = skill => ['reading', 'listening'].includes(skill)
-
-export function practiceSettings(query, target) {
-  const requested = typeof query.sources === 'string' ? query.sources.split(',') : []
-  const sources = Object.keys(sourceNames).filter(key => requested.includes(key))
-  const skill = Object.hasOwn(skills, query.skill) ? query.skill : ''
-  return {
-    level: levels.includes(query.level) ? query.level : target,
-    skill, type_code: typeof query.type_code === 'string' ? query.type_code : '',
-    sources: sources.length ? sources : [...defaultSources],
-    random: query.random === 'true',
-    count: usesMaterials(skill) && query.count !== 'questions' ? 'materials' : 'questions',
-  }
+export function practiceLink(row){
+  const f=row.practice_filter
+  return {path:'/training/'+row.mode,query:{...f,skill:f.skill||undefined}}
 }
-
-export function practiceRequest(mode, settings, limit, loggedIn, restart = false) {
-  const { level, skill, type_code, random, sources, count } = settings
-  const n = Number(limit)
-  const specialized = mode === 'specialized'
-  const materials = specialized && count === 'materials'
-  const all = specialized && count === 'all'
-  const max = materials ? 20 : 100
-  if (!all && (!Number.isInteger(n) || n < 1 || n > max)) throw new Error(`数量必须为 1–${max} 的整数`)
-  if (!specialized) return trainingInput(mode, skill, type_code, n)
-  if (!sources.length) throw new Error('请至少选择一种题目来源')
-  if (materials && !usesMaterials(skill)) throw new Error('按材料练习仅支持阅读和听力')
-  if (all && !loggedIn) throw new Error('请登录后使用全部题目')
-  if (restart && (random || !loggedIn)) throw new Error('只有登录后的顺序训练可以重开')
-  const size = all ? { all: true } : materials ? { material_limit: n } : { limit: n }
-  const common = { level, skill, type_code, random, ...size }
-  if (!loggedIn) return { ...common, sources: sources.join(',') }
-  return { mode, ...common, sources: [...sources], ...(restart ? { restart: true } : {}) }
+export function practiceSummary(f,names={}){
+  return [skills[f.skill],names[f.type_code],scopes[f.scope] || '错题本',orders[f.order]].filter(Boolean).join(' · ')
 }
-
-export function practiceLink(row) {
-  const f = row.practice_filter
-  if (!f?.sources?.length) return '/training/specialized'
-  return { name: 'training', params: { mode: 'specialized' }, query: {
-    level: row.level, skill: f.skill || undefined, type_code: f.type_code || undefined,
-    sources: f.sources.join(','), random: String(f.random), count: f.by_material ? 'materials' : 'questions',
-  } }
-}
-
-export function practiceSummary(f, names = {}) {
-  if (!f) return ''
-  return [names[f.type_code] || skills[f.skill] || '全部能力', f.random ? '随机' : '顺序',
-    f.by_material ? '按材料' : '按题', f.sources?.map(key => sourceNames[key] || key).join('、')].filter(Boolean).join(' · ')
-}
-
 export function answerGroups(items, unit) {
   const groups = []
   for (const item of items) {

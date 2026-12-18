@@ -10,9 +10,12 @@ import (
 var detailSQL string
 
 func Register(a p.API) {
+	registerPractice(a)
 	a.Route("POST /api/v1/attempts", true, start)
 	a.Route("GET /api/v1/attempts/{id}", true, detail)
 	a.Route("PUT /api/v1/attempts/{id}/items/{item}/answer", true, answer)
+	a.Route("POST /api/v1/attempts/{id}/sections/{section}/start", true, changeSection(false))
+	a.Route("POST /api/v1/attempts/{id}/sections/{section}/submit", true, changeSection(true))
 	a.Route("POST /api/v1/attempts/{id}/submit", true, submit)
 	a.Route("GET /api/v1/attempts/{id}/result", true, detail)
 }
@@ -23,29 +26,24 @@ func detail(r p.Request) (any, error) {
 	}
 	var result any
 	e = r.Tx(func(tx *sql.Tx) error {
-		_, status, e := locked(r, tx, id)
+		mode, status, e := locked(r, tx, id)
 		if e != nil {
 			return e
-		}
-		if status == "active" {
-			var expired bool
-			if e = tx.QueryRowContext(r.Context(), "select coalesce(max(deadline_at)<=clock_timestamp(),false) from attempt_sections where attempt_id=$1", id).Scan(&expired); e != nil {
-				return e
-			}
-			if expired {
-				if e = grade(r, tx, id, nil); e != nil {
-					return e
-				}
-				if _, e = tx.ExecContext(r.Context(), "update attempts set status='submitted',submitted_at=(select max(deadline_at) from attempt_sections where attempt_id=$1) where id=$1", id); e != nil {
-					return e
-				}
-				status = "submitted"
-			}
 		}
 		if r.Pattern == "GET /api/v1/attempts/{id}/result" && status != "submitted" {
 			return p.Conflict("请先交卷")
 		}
-		result, e = p.Object(r.Context(), tx, detailSQL, id, r.User.ID)
+		// 非考试练习和已提交的复盘需要全部题目，PostgreSQL LIMIT NULL 不限制行数。
+		var limit *int
+		var offset int
+		if exam(mode) && status == "active" {
+			page, err := r.ItemPage()
+			if err != nil {
+				return err
+			}
+			offset, limit = page.Offset, &page.Limit
+		}
+		result, e = p.Object(r.Context(), tx, detailSQL, id, r.User.ID, offset, limit)
 		return e
 	})
 	return result, e

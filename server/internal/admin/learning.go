@@ -7,7 +7,6 @@ import (
 )
 
 type unit struct {
-	ExistingID  *int64 `json:"existing_id"`
 	Code        string `json:"code"`
 	Title       string `json:"title"`
 	Position    int    `json:"sort_order"`
@@ -30,14 +29,6 @@ func (d *importer) learning(skill string, b batch) error {
 	u := b.Unit
 	if !valid(u.Code) || u.Position <= 0 || strings.TrimSpace(u.Title) == "" {
 		return p.Bad("请填写单元 code、title 和正整数 sort_order")
-	}
-	// 旧库单元只能按显式 ID 绑定一次，避免按同名或同位置误合并。
-	if u.ExistingID != nil {
-		var bound int64
-		if err := d.row(`update learning_units set import_code=$1 where id=$2 and level=$3 and skill=$4
-    and (import_code is null or import_code=$1) returning id`, u.Code, *u.ExistingID, d.level, skill).Scan(&bound); err != nil {
-			return at("unit.existing_id", err)
-		}
 	}
 	var uid int64
 	err := d.row(`insert into learning_units(import_code,level,skill,position,title,description)

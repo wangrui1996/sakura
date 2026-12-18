@@ -24,7 +24,7 @@ func Register(a p.API) {
 const MaterialJSON = `jsonb_build_object(
  'id', m.id, 'title', m.title, 'content', m.content,
  'media', coalesce((select jsonb_agg(jsonb_build_object(
-  'asset_id', mm.asset_id, 'role', mm.role, 'start_ms', mm.start_ms, 'end_ms', mm.end_ms
+  'asset_id', mm.asset_id, 'role', mm.role, 'start_ms', mm.start_ms, 'end_ms', mm.end_ms, 'duration_ms', (SELECT duration_ms FROM media_assets WHERE id=mm.asset_id)
  ) order by mm.position) from material_media mm where mm.material_id=m.id and mm.role<>'subtitle'), '[]'::jsonb)
 )`
 
