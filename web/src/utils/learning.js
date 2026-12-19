@@ -27,3 +27,19 @@ export function practiceInput(kind, id) {
   throw new Error('无效学习类型')
 }
 export function listValue(value) { return Array.isArray(value) ? value : [] }
+
+// 最近浏览仅用于单元排序，不参与已学习统计。
+export function recentUnit(userId, level, skill, unitId) {
+  if (!userId) return null
+  const key = 'sakura.lastUnit.' + [userId, level, skill].join('.')
+  try {
+    if (unitId) sessionStorage.setItem(key, String(unitId))
+    return Number(sessionStorage.getItem(key)) || null
+  } catch { return null }
+}
+
+export function matchRelated(rows, currentId, word) {
+  const matches = rows.filter(row => row.id !== currentId && row.word && row.word === word.word &&
+    (!word.reading || !row.reading || row.reading === word.reading))
+  return matches.length === 1 ? matches[0].id : null
+}

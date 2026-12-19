@@ -1,4 +1,5 @@
 <script setup>
+import FeedbackHost from './components/FeedbackHost.vue'
 import { computed, ref, provide, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { auth } from './stores/auth.js'
@@ -28,6 +29,7 @@ async function logout(){
 }
 </script>
 <template>
+  <FeedbackHost/>
   <RouterView v-if="route.meta.authPage" :key="route.name"/>
   <div v-else class="shell" :class="{folded,floating,immersive:inExam}">
     <Sidebar v-if="!floating || drawer" :key="String(floating)" :compact="folded" :drawer="floating"

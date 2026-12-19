@@ -1,6 +1,9 @@
 <script setup>
 defineProps({name:String})
 const paths={
+  circle:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+  check:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3.5 3.5L17 9',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
   home:'M3 10 12 3l9 7v10H15v-7H9v7H3Z',
   book:'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
   text:'M4 4h16v4M12 4v12m-4 0h8M4 20h16',

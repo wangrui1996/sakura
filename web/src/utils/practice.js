@@ -7,14 +7,24 @@ export function practiceSettings(input={},personal=false,mode='specialized'){
   const order=Object.hasOwn(orders,input.order) && (personal || input.order!=='errors')?input.order:'random'
   const scope=mode==='mistakes'?'pending':mode==='favorites'?'favorites':
     !personal?'all':Object.hasOwn(scopes,input.scope)?input.scope:'smart'
-  return {skill,type_code:typeof input.type_code==='string'?input.type_code:'',order,scope}
+  const extra={}
+  if(personal && mode!=='specialized'){
+    const q=Number(input.question_id)
+    if(Number.isSafeInteger(q)&&q>0)extra.question_id=q
+    if(mode==='mistakes'){
+      if([2,3].includes(Number(input.min_wrong)))extra.min_wrong=Number(input.min_wrong)
+      if([7,30].includes(Number(input.days)))extra.days=Number(input.days)
+      if(input.order==='recent')extra.order='recent'
+    }
+  }
+  return {skill,type_code:typeof input.type_code==='string'?input.type_code:'',order,scope,...extra}
 }
 export function practiceLink(row){
   const f=row.practice_filter
   return {path:'/training/'+row.mode,query:{...f,skill:f.skill||undefined}}
 }
 export function practiceSummary(f,names={}){
-  return [skills[f.skill],names[f.type_code],scopes[f.scope] || '错题本',orders[f.order]].filter(Boolean).join(' · ')
+  return [skills[f.skill],names[f.type_code],scopes[f.scope] || '错题本',f.order==='recent'?'最近答错':orders[f.order]].filter(Boolean).join(' · ')
 }
 export function answerGroups(items, unit) {
   const groups = []

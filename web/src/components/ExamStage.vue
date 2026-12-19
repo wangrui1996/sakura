@@ -44,6 +44,7 @@ function jump(id) {
           <button v-for="tab in tabs" :key="tab.name" :aria-pressed="selected===tab.name"
             @click="emit('jump',tab.first)">{{tab.name}}</button>
         </nav>
+        <progress aria-label="本阶段答题进度" :max="attempt.items.length||1" :value="answered" style="height:4px"/>
       </template>
     </template>
     <section v-if="!stage.started_at" class="panel rest">

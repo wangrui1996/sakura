@@ -1,0 +1,41 @@
+package learning
+
+import p "sakura/server/internal/platform"
+
+func positions(r p.Request) (any, error) {
+	level, err := r.CatalogLevel()
+	if err != nil {
+		return nil, err
+	}
+	return r.List(`select u.id unit_id,u.skill,u.title,u.level,x.viewed_at,
+ coalesce(v.id,g.id) item_id,coalesce(v.word,g.pattern) label
+ from learning_positions x join learning_units u on u.id=x.unit_id
+ left join vocabulary_items v on v.id=x.vocabulary_id and v.unit_id=u.id
+ left join grammar_points g on g.id=x.grammar_id and g.unit_id=u.id
+ where x.user_id=$1 and u.level=$2 and coalesce(v.id,g.id) is not null
+ order by x.viewed_at desc`, r.User.ID, level)
+}
+func remember(r p.Request) (any, error) {
+	var b struct {
+		Skill string `json:"skill"`
+		ID    int64  `json:"id"`
+	}
+	if err := r.Decode(&b); err != nil {
+		return nil, err
+	}
+	if b.ID < 1 || (b.Skill != "vocabulary" && b.Skill != "grammar") {
+		return nil, p.Bad("无效知识点")
+	}
+	res, err := r.DB.ExecContext(r.Context(), `insert into learning_positions(user_id,unit_id,vocabulary_id,grammar_id)
+ select $1::bigint,unit_id,id,null::bigint from vocabulary_items where id=$2 and $3::text='vocabulary'
+ union all select $1::bigint,unit_id,null::bigint,id from grammar_points where id=$2 and $3='grammar'
+ on conflict(user_id,unit_id) do update set vocabulary_id=excluded.vocabulary_id,grammar_id=excluded.grammar_id,viewed_at=clock_timestamp()`, r.User.ID, b.ID, b.Skill)
+	if err != nil {
+		return nil, err
+	}
+	n, err := res.RowsAffected()
+	if n == 0 {
+		return nil, p.Bad("知识点不存在")
+	}
+	return true, err
+}

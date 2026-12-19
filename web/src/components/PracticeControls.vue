@@ -30,7 +30,7 @@ const fields=computed(()=>{
   const list=[{key:'type_code',label:'题型',options:typeOptions.value}]
   const options=map=>Object.entries(map).map(([code,name])=>({code,name}))
   if(props.personal && props.specialized)list.push({key:'scope',label:'练习范围',options:options(scopes)})
-  list.push({key:'order',label:'出题顺序',options:options(orders).filter(o=>props.personal || o.code!=='errors')})
+  list.push({key:'order',label:'出题顺序',options:options(props.filter.scope==="pending"?{recent:"最近答错",...orders}:orders).filter(o=>props.personal || o.code!=='errors')})
   return list.map(field=>{
     const current=field.options.find(o=>o.code===props.filter[field.key])
     return {...field,text:current?.code ? current.short || current.name : current?.name}

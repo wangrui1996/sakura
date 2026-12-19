@@ -13,10 +13,13 @@ import (
 var streamSQL string
 
 type filter struct {
-	Skill string `json:"skill"`
-	Type  string `json:"type_code"`
-	Scope string `json:"scope"`
-	Order string `json:"order"`
+	Question int64  `json:"question_id,omitempty"`
+	Min      int    `json:"min_wrong,omitempty"`
+	Days     int    `json:"days,omitempty"`
+	Skill    string `json:"skill"`
+	Type     string `json:"type_code"`
+	Scope    string `json:"scope"`
+	Order    string `json:"order"`
 }
 type batch struct {
 	Filter  filter  `json:"filter"`
@@ -39,13 +42,16 @@ func registerPractice(a p.API) {
 
 func (b batch) validate(personal bool) error {
 	f := b.Filter
+	if f.Question < 0 || (f.Question != 0 && b.Mode == "specialized") || (b.Mode != "mistakes" && (f.Min != 0 || f.Days != 0 || f.Order == "recent")) || !slices.Contains([]int{0, 2, 3}, f.Min) || !slices.Contains([]int{0, 7, 30}, f.Days) {
+		return p.Bad("复习筛选参数无效")
+	}
 	if b.Page < 1 || b.ID < 0 || (personal && (len(b.Exclude) > 0 || b.Page > 1 && b.ID == 0)) || b.Restart && b.Page != 1 {
 		return p.Bad("分页参数无效")
 	}
 	if !slices.Contains([]string{"vocabulary", "grammar", "reading", "listening"}, f.Skill) && !(f.Skill == "" && b.Mode != "specialized") {
 		return p.Bad("请选择科目")
 	}
-	if !slices.Contains([]string{"random", "sequence", "errors"}, f.Order) {
+	if !slices.Contains([]string{"random", "sequence", "errors", "recent"}, f.Order) {
 		return p.Bad("无效顺序")
 	}
 	if !personal && (b.Mode != "specialized" || f.Scope != "all" || f.Order == "errors" || b.ID != 0) {
@@ -95,7 +101,7 @@ func stream(personal bool) p.Handler {
 		if b.Exclude == nil {
 			b.Exclude = []int64{}
 		}
-		args := []any{level, f.Skill, f.Type, []string{"independent", "example", "unit", "mock"}, user, f.Scope, f.Order, limit, b.Exclude, b.ID, b.Mode}
+		args := []any{level, f.Skill, f.Type, []string{"independent", "example", "unit", "mock"}, user, f.Scope, f.Order, limit, b.Exclude, b.ID, b.Mode, f.Question, f.Min, f.Days}
 		query := question.PoolSQL + streamSQL
 		if !personal {
 			return r.List(query+" SELECT "+question.PublicColumns+" FROM selection s JOIN questions q ON q.id=s.id ORDER BY s.pos", args...)
@@ -187,7 +193,7 @@ func (b batch) loadPage(r p.Request, tx *sql.Tx, query string, args []any) (any,
 		result, err := tx.ExecContext(ctx, query+`
  insert into attempt_items(attempt_id,question_id,correct_option_id,position,option_order,practice_page)
  select $10,s.id,(select id from question_options where question_id=s.id and is_correct),
- $13::int+s.pos,array(select id from question_options where question_id=s.id order by source_no),$12 from selection s`, append(args, b.Page, offset)...)
+ $16::int+s.pos,array(select id from question_options where question_id=s.id order by source_no),$15 from selection s`, append(args, b.Page, offset)...)
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +254,7 @@ func retry(r p.Request) (any, error) {
 	var correct bool
 	err = r.DB.QueryRowContext(r.Context(), `insert into practice_retries(item_id,option_id,correct)
  select i.id,$4,$4=i.correct_option_id from attempt_items i join attempts a on i.attempt_id=a.id
- where a.user_id=$1 and a.id=$2 and i.id=$3 and a.status='active' and i.practice_page is not null
+ where a.user_id=$1 and a.id=$2 and i.id=$3 and a.status='active' and (i.practice_page is not null or a.mode='unit_practice')
  and i.result in ('correct','wrong') and $4=any(i.option_order) returning correct`, r.User.ID, id, item, b.Option).Scan(&correct)
 	return map[string]any{"correct": correct}, err
 }

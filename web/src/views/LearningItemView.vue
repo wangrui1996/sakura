@@ -1,74 +1,185 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import {toast} from '../stores/feedback.js'
+import { useRoute,useRouter } from 'vue-router'
 import { api } from '../api/client.js'
 import { auth } from '../stores/auth.js'
-import { learningNames, relatedNames, listValue, itemPath, unitPath } from '../utils/learning.js'
+import { learningNames, relatedNames, listValue, itemPath, unitPath, recentUnit, matchRelated } from '../utils/learning.js'
 import { getItem, myItems, useItemProgress, useLearningPractice } from '../composables/useLearning.js'
+import LearningActions from '../components/LearningActions.vue'
 import JapaneseText from '../components/JapaneseText.vue'
+import PaperFrame from '../components/PaperFrame.vue'
 import PageState from '../components/PageState.vue'
 const route=useRoute(),skill=route.params.skill,id=Number(route.params.id)
 const item=ref(null),siblings=ref([]),loading=ref(true),error=ref('')
 const personal=computed(()=>!!auth.state.user), content=computed(()=>item.value?.content||{}), examples=computed(()=>listValue(content.value.examples)), related=computed(()=>listValue(content.value.related_words)), notes=computed(()=>listValue(content.value.notes)), connections=computed(()=>listValue(content.value.connections)), variants=computed(()=>listValue(content.value.variants)), questions=computed(()=>listValue(item.value?.example_questions))
 const index=computed(()=>siblings.value.findIndex(r=>r.id===id)), previous=computed(()=>index.value>0?siblings.value[index.value-1]:null), next=computed(()=>index.value>=0?siblings.value[index.value+1]:null)
 const {busy:saveBusy,error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
+const router=useRouter()
+const origin=typeof route.query.from==='string' && /^\/(learning\/(units\/\d+|(grammar|vocabulary)\/my)|review\/favorites)(\?|$)/.test(route.query.from)?route.query.from:''
+const back=computed(()=>origin||unitPath(item.value.unit_id))
+const link=id=>({path:itemPath(skill,id),query:origin?{from:origin}:{}})
+const meaning=ref(true),translations=ref(true),exceptions=ref(new Set())
+function keys(e){
+  if(!item.value||e.repeat||e.defaultPrevented||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||
+     e.target.closest('input,select,textarea,button,a,[contenteditable]')||document.querySelector('dialog[open]'))return
+  const actions={
+    ArrowLeft:()=>previous.value&&router.push(link(previous.value.id)),
+    ArrowRight:()=>next.value&&router.push(link(next.value.id)),
+    Escape:()=>router.push(back.value),
+    ' ':()=>meaning.value=!meaning.value,
+    Enter:()=>personal.value&&toggle('is_learned'),
+    f:()=>personal.value&&toggle('is_favorite')
+  }
+  if(Object.hasOwn(actions,e.key)){e.preventDefault();actions[e.key]()}
+}
+function showTranslation(i){return translations.value!==exceptions.value.has(i)}
+function flip(i){if(exceptions.value.has(i))exceptions.value.delete(i);else exceptions.value.add(i)}
+
+const target = computed(() => item.value?.word || item.value?.pattern?.replace(/^[～〜~…]+/,'').trim())
+const hasTranslations = computed(() => examples.value.some(example => example.zh))
+const relatedLinks = computed(() => related.value.map(word => ({
+  ...word, targetId:matchRelated(siblings.value,id,word)
+})))
 let seq=0
-async function load(){const n=++seq;loading.value=true;error.value='';try{const detail=await getItem(skill,id);if(n!==seq)return;const rows=await (personal.value?myItems(skill,{level:detail.level,unit_id:detail.unit_id}):api.learningItems(detail.unit_id));if(n!==seq)return;const progress=rows.find(r=>r.id===id);item.value={...detail,is_learned:!!progress?.is_learned,is_favorite:!!progress?.is_favorite,learned_at:progress?.learned_at??null};siblings.value=rows}catch(e){if(n===seq)error.value=e.message}finally{if(n===seq)loading.value=false}}
+async function load(){
+  const n=++seq
+  loading.value=true
+  error.value=''
+  try{
+    const detail=await getItem(skill,id)
+    if(n!==seq)return
+    const rows=await (personal.value
+      ? myItems(skill,{level:detail.level,unit_id:detail.unit_id})
+      : api.learningItems(detail.unit_id))
+    if(n!==seq)return
+    const progress=rows.find(r=>r.id===id)
+    item.value={...detail,is_learned:!!progress?.is_learned,is_favorite:!!progress?.is_favorite,learned_at:progress?.learned_at}
+    siblings.value=rows
+    recentUnit(auth.state.user?.id,detail.level,skill,detail.unit_id)
+    if(personal.value)api.remember(skill,id).catch(()=>toast('浏览位置同步失败'))
+  }catch(e){if(n===seq)error.value=e.message}
+  finally{if(n===seq)loading.value=false}
+}
 async function toggle(field){const changed=await update(skill,item.value,field);if(changed)item.value={...item.value,...changed}}
-onMounted(load);onBeforeUnmount(()=>seq++)
+onMounted(()=>{load();window.addEventListener('keydown',keys)})
+onBeforeUnmount(()=>{seq++;window.removeEventListener('keydown',keys)})
 </script>
 <template>
   <PageState :loading="loading" :error="error" @retry="load">
     <template v-if="item">
-      <div class="entry-nav">
-        <RouterLink :to="unitPath(item.unit_id)">← {{item.unit_title}}</RouterLink>
-        <span>{{item.level}} · {{learningNames[skill]}}　{{index+1}} / {{siblings.length}}</span>
-        <progress :value="index+1" :max="siblings.length||1" aria-label="单元内浏览位置"></progress>
-        <p v-if="item.level!==auth.level" class="muted">当前内容属于 {{item.level}}，目标等级仍为 {{auth.level}}。</p>
-      </div>
-      <article class="panel learning-detail" :class="skill">
-        <header>
-          <small class="entry-meta" lang="ja">{{skill==='grammar'?'文法':'語彙'}}　{{item.source_no}}</small>
-          <div class="entry-title">
-            <h1 class="learning-headword" lang="ja">{{item.word||item.pattern}}</h1>
-            <span v-if="item.reading" class="learning-reading" lang="ja">{{item.reading}}</span>
-            <span v-if="item.accent" class="accent" lang="ja">{{item.accent}}</span>
-            <span v-if="item.part_of_speech" class="part" lang="ja">{{item.part_of_speech}}</span>
+      <PaperFrame collapsible :title="item.level+' · '+learningNames[skill]+' · '+item.unit_title"
+        :subtitle="'单元内位置 '+(index+1)+' / '+siblings.length">
+        <template #compact>
+          <RouterLink v-if="next" class="primary button" :to="link(next.id)">下一个</RouterLink>
+          <RouterLink v-else :to="back">返回列表</RouterLink>
+        </template>
+        <template #controls>
+          <RouterLink :to="back">← 返回列表</RouterLink>
+          <div class="learning-actions">
+            <RouterLink v-if="previous" class="secondary button" :to="link(previous.id)">上一个</RouterLink>
+            <button v-else class="secondary" disabled>上一个</button>
+            <RouterLink v-if="next" class="primary button" :to="link(next.id)">下一个 →</RouterLink>
+            <RouterLink v-else class="primary button" :to="back">完成浏览</RouterLink>
           </div>
+          <progress :value="index+1" :max="siblings.length||1" aria-label="单元内浏览位置"></progress>
+        </template>
+        <div class="exam-paper">
+          <p v-if="item.level!==auth.level" class="muted">当前内容属于 {{item.level}}，目标等级仍为 {{auth.level}}。</p>
+          <article class="learning-detail" :class="skill">
+        <header>
+          <div class="entry-tools">
+            <small class="entry-meta" lang="ja">{{skill==='grammar'?'文法':'語彙'}}　{{item.source_no}}</small>
+            <LearningActions v-if="personal" :row="item" :busy="saveBusy!==null" @toggle="toggle"/>
+            <RouterLink v-else :to="{name:'login',query:{next:route.fullPath}}">登录后标记及收藏</RouterLink>
+          </div>
+          <p v-if="saveError" class="error" role="alert">{{saveError}}</p>
+          <h1 class="learning-headword" lang="ja">{{item.word||item.pattern}}</h1>
+          <div v-if="item.reading || (item.accent!=null && item.accent!=='') || item.part_of_speech" class="entry-title" lang="ja">
+            <span v-if="item.reading" class="learning-reading">{{item.reading}}</span>
+            <span v-if="item.accent!=null && item.accent!==''" class="accent" title="声调">{{item.accent}}</span>
+            <span v-if="item.part_of_speech" class="part">{{item.part_of_speech}}</span>
+          </div>
+          <button class="text-button" :aria-expanded="meaning" @click="meaning=!meaning">{{meaning?'隐藏释义':'查看释义'}}</button>
+          <p v-if="meaning" class="pre meaning">{{item.meaning}}</p>
+          <p v-if="meaning && content.explanation && content.explanation!==item.meaning" class="pre">{{content.explanation}}</p>
+          <small class="keys">← → 翻页 · 空格切换释义 · Esc 返回<span v-if="personal"> · Enter 标记学习 · F 收藏</span></small>
         </header>
-        <section class="learning-content-section">
-          <h3 lang="ja">意味</h3>
-          <p class="pre meaning">{{item.meaning}}</p>
-          <p v-if="content.explanation && content.explanation!==item.meaning" class="pre">{{content.explanation}}</p>
-        </section>
         <section v-if="skill==='vocabulary'&&(content.origin||variants.length)" class="learning-content-section"><p v-if="content.origin"><strong>原語　</strong>{{content.origin}}</p><p v-if="variants.length"><strong>別表記　</strong><span lang="ja">{{variants.join('／')}}</span></p></section>
         <section v-if="skill==='grammar'&&connections.length" class="learning-content-section"><h3 lang="ja">接続</h3><ul class="learning-connections" lang="ja"><li v-for="(line,i) in connections" :key="i">{{line}}</li></ul></section>
-        <section v-if="examples.length" class="learning-content-section"><h3 lang="ja">例文</h3><div v-for="(example,i) in examples" :key="i" class="learning-example"><p class="learning-japanese"><JapaneseText :text="example.ja" :highlight="item.word" /></p><small v-if="example.reading" lang="ja">{{example.reading}}</small><p v-if="example.zh" class="pre muted">{{example.zh}}</p><small v-if="example.source">来源　{{example.source}}</small></div></section>
-        <section v-if="skill==='vocabulary'&&related.length" class="learning-content-section"><h3 lang="ja">関連語・慣用表現</h3><div v-for="(word,i) in related" :key="i" class="learning-related"><span class="pill">{{relatedNames[word.type]||word.type||'关联词'}}</span><div><strong lang="ja">{{word.word}}</strong><small lang="ja">{{[word.reading,word.accent,word.part_of_speech].filter(Boolean).join(' · ')}}</small><p class="pre">{{word.meaning}}</p></div></div></section>
+        <section v-if="examples.length" class="learning-content-section">
+          <div class="entry-tools">
+            <h3 lang="ja">例文</h3>
+            <button v-if="hasTranslations" class="text-button" :aria-expanded="translations"
+              @click="translations=!translations;exceptions.clear()">{{translations?'隐藏译文':'显示译文'}}</button>
+          </div>
+          <div v-for="(example,i) in examples" :key="i" class="learning-example">
+            <p class="learning-japanese"><JapaneseText :text="example.ja" :highlight="target"/></p>
+            <small v-if="example.reading" lang="ja">{{example.reading}}</small>
+            <button v-if="example.zh" class="translation" :aria-expanded="showTranslation(i)" @click="flip(i)">{{showTranslation(i)?example.zh:'查看本句译文'}}</button>
+            <small v-if="example.source">来源　{{example.source}}</small>
+          </div>
+        </section>
+        <section v-if="skill==='vocabulary' && relatedLinks.length" class="learning-content-section">
+          <h3 lang="ja">関連語・慣用表現</h3>
+          <div v-for="(word,i) in relatedLinks" :key="i" class="learning-related">
+            <span class="pill">{{relatedNames[word.type]||word.type||'关联词'}}</span>
+            <div>
+              <RouterLink v-if="word.targetId" :to="link(word.targetId)" lang="ja">{{word.word}} ↗</RouterLink>
+              <strong v-else lang="ja">{{word.word}}</strong>
+              <small lang="ja">{{[word.reading,word.accent,word.part_of_speech].filter(Boolean).join(' · ')}}</small>
+              <p class="pre">{{word.meaning}}</p>
+            </div>
+          </div>
+        </section>
         <section v-if="notes.length" class="learning-content-section note"><h3 lang="ja">注意</h3><ul class="learning-notes"><li v-for="(note,i) in notes" :key="i" class="pre">{{note}}</li></ul></section>
-        <section class="learning-content-section"><p v-if="saveError" class="error" role="alert">{{saveError}}</p><div v-if="personal" class="learning-actions"><button class="secondary" :class="{'learning-selected':item.is_learned}" :aria-pressed="item.is_learned" :disabled="saveBusy!==null" @click="toggle('is_learned')">{{item.is_learned?'✓ 已学习':'标记已学习'}}</button><button class="secondary" :class="{'learning-selected':item.is_favorite}" :aria-pressed="item.is_favorite" :disabled="saveBusy!==null" @click="toggle('is_favorite')">{{item.is_favorite?'★ 已收藏':'☆ 收藏'}}</button></div><RouterLink v-else :to="{name:'login',query:{next:route.fullPath}}">登录后标记已学习及收藏 →</RouterLink><p class="muted learning-hint">学习完成由你主动确认，浏览或答题不会自动改变学习状态。</p></section>
       </article>
-      <section class="panel learning-overview"><h2>知识点例题</h2><p v-if="questions.length">{{questions.length}} 道关联例题 · 固定顺序 · 不计时</p><p v-else class="muted">暂无关联的已发布例题。</p><p v-if="practiceError" class="error" role="alert">{{practiceError}}</p><div class="learning-actions"><button class="primary" :disabled="!questions.length||practiceBusy" @click="start(skill,item.id,item.level,questions)">{{practiceBusy?'正在创建…':'开始例题练习'}}</button></div><small v-if="!personal">游客可以查看判分；登录后练习可查看解析并保存记录。</small></section>
-      <div class="panel learning-navigation"><RouterLink v-if="previous" class="secondary button" :to="itemPath(skill,previous.id)">← 上一个</RouterLink><button v-else class="secondary" disabled>← 上一个</button><RouterLink :to="unitPath(item.unit_id)">返回列表</RouterLink><RouterLink v-if="next" class="primary button" :to="itemPath(skill,next.id)">下一个 →</RouterLink><RouterLink v-else class="primary button" :to="unitPath(item.unit_id)">返回单元 →</RouterLink></div>
+      <section v-if="questions.length" class="learning-content-section learning-overview">
+        <div class="entry-tools">
+          <strong>知识点例题 · {{questions.length}} 题</strong>
+          <button class="primary" :disabled="practiceBusy" @click="start(skill,item.id,item.level,questions)">
+            {{practiceBusy?'正在创建…':'开始例题练习'}}
+          </button>
+        </div>
+        <p v-if="practiceError" class="error" role="alert">{{practiceError}}</p>
+        <small v-if="!personal">登录后练习可查看解析并保存记录。</small>
+      </section>
+        </div>
+      </PaperFrame>
     </template>
   </PageState>
 </template>
 
 <style scoped>
-.entry-nav,.entry-title{display:flex;align-items:baseline;gap:8px 18px;flex-wrap:wrap}
-.entry-nav{justify-content:space-between;color:var(--muted);font-size:14px}
-.entry-nav progress{width:100%;height:5px}
-.learning-detail{padding:clamp(20px,4vw,48px);border-radius:6px;line-height:1.85;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media(max-width:700px){.keys{display:none}}
+.translation{display:block;text-align:left;font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;background:none;padding:4px 0;color:var(--muted)}
+.translation:hover{color:var(--green)}
+.entry-title{display:flex;align-items:baseline;gap:8px 18px;flex-wrap:wrap}
+progress{width:100%;height:4px}
+.entry-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.entry-tools button.text-button{font-size:14px}
+.learning-japanese :deep(.target){background:var(--green-light);color:var(--green);font-weight:700;text-decoration:none}
+.accent{font:600 15px var(--ui-font);font-variant-numeric:tabular-nums}
+.learning-detail .meaning{margin:12px 0 0}
+.learning-headword{overflow-wrap:anywhere}
+.entry-title{overflow-wrap:anywhere}
+.learning-related>div{min-width:0}
+.learning-related a{font-size:18px;font-weight:600}
+.learning-detail{line-height:1.85;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(max-width:680px){
+  .learning-actions{gap:5px}
+  .learning-actions .button{padding:7px 9px}
+}
 .entry-meta,.accent{color:var(--green);font-weight:700}
 .learning-headword{font-size:clamp(28px,4vw,40px);margin:0;line-height:1.6}
 .entry-title{margin-top:4px}
-.part{font-size:14px;color:#38554a;border:1px solid #bdcfc5;padding:0 8px;border-radius:4px}
+.part{font-size:14px;color:#38554a;background:var(--green-light);padding:0 8px;border-radius:4px}
 .learning-content-section h3{font-size:19px;letter-spacing:.06em;margin:0 0 6px}
 .learning-content-section p{margin:4px 0}
 .meaning{font-size:18px}
 .learning-content-section{counter-reset:sample}
 .learning-example{counter-increment:sample;position:relative;padding-left:38px}
-.learning-example::before{content:counter(sample);position:absolute;left:0;top:18px;color:var(--green);font-size:14px;border:1px solid #bbc9bd;border-radius:50%;width:23px;line-height:23px;text-align:center}
+.learning-example::before{content:counter(sample);position:absolute;left:0;top:16px;color:var(--green);font-size:14px;border:1px solid #bbc9bd;border-radius:50%;width:23px;line-height:23px;text-align:center}
 .learning-example small{color:var(--muted);display:block;font-size:14px}
 .grammar .learning-connections{list-style:none;padding:12px 18px;background:#f3f7f3;border-left:3px solid #638270;margin:0;font-size:18px}
 .note{padding:15px 20px;background:#faf7ee;border:0}

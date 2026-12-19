@@ -31,7 +31,7 @@ func Register(a p.API) {
 				}
 			}
 		}
-		return r.List(`select id,title,kind,level,exam_year,exam_month,version from available_papers p where kind in ('past','mock') and level=$1 and ($2='' or kind=$2) and ($3::int is null or exam_year=$3) and ($4::int is null or exam_month=$4) order by exam_year desc nulls last,exam_month desc nulls last,id desc`, level, kind, year, month)
+		return r.List(`select id,title,kind,level,exam_year,exam_month,version,(select json_agg(json_build_object('title',s.title,'seconds',s.duration_seconds) order by s.position) from paper_sections s where s.paper_id=p.id) sections from available_papers p where kind in ('past','mock') and level=$1 and ($2='' or kind=$2) and ($3::int is null or exam_year=$3) and ($4::int is null or exam_month=$4) order by exam_year desc nulls last,exam_month desc nulls last,id desc`, level, kind, year, month)
 	})
 	a.Route("GET /api/v1/papers/{id}", false, detail)
 }

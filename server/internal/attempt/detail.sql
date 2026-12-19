@@ -1,7 +1,7 @@
 -- 输入：$1 为作答记录 ID，$2 为登录用户 ID。
 WITH current_attempt AS (
-    SELECT a.*, p.title AS paper_title, p.exam_year, p.exam_month, clock_timestamp() AS server_now
-    FROM attempts a LEFT JOIN papers p ON p.id=a.paper_id
+    SELECT a.*, u.title AS unit_title,u.skill AS unit_skill,p.title AS paper_title, p.exam_year, p.exam_month, clock_timestamp() AS server_now
+    FROM attempts a LEFT JOIN papers p ON p.id=a.paper_id LEFT JOIN learning_units u ON u.id=a.unit_id
     WHERE a.id = $1 AND a.user_id = $2
 ),
 
@@ -13,7 +13,9 @@ sections AS (
     JOIN paper_sections AS paper_section ON paper_section.id = section.paper_section_id
 ),
 all_visible AS (
-    SELECT item.*, grp.id AS group_id, grp.section_id, grp.label, grp.instructions, paper_item.item_no,
+    SELECT item.*,
+           CASE WHEN attempt.mode='unit_practice' THEN (SELECT q.material_id FROM questions q WHERE q.id=item.question_id) END AS block_material,
+           grp.id AS group_id, grp.section_id, grp.label, grp.instructions, paper_item.item_no,
            row_number() OVER (PARTITION BY grp.section_id ORDER BY item.position, item.id) AS section_no
     FROM current_attempt AS attempt
     JOIN attempt_items AS item ON item.attempt_id = attempt.id
@@ -27,7 +29,7 @@ all_visible AS (
 -- 先分页，再读取选项、媒体、正文。$4 为 0 时仅同步答题卡，NULL 用于练习或复盘。
 visible_items AS (
     SELECT * FROM all_visible ORDER BY position, id
-    LIMIT $4::int OFFSET $3::int
+    LIMIT /*unit_limit*/ OFFSET $3::int
 ),
 
 -- 选项使用开练时保存的顺序，同一道题在不同练习中可以有不同的展示顺序。
@@ -65,6 +67,9 @@ item_media AS (
 item_details AS (
     SELECT EXISTS(SELECT FROM user_favorites f WHERE f.user_id=$2 AND f.question_id=item.question_id) AS favorite, item.id, item.position, item.section_no, item.question_id, question.type_code, (SELECT skill FROM question_types WHERE code=question.type_code) AS skill,
            item.group_id, question.material_id,
+           CASE WHEN (SELECT mode FROM current_attempt)='unit_practice' THEN EXISTS(
+             SELECT FROM example_sources e WHERE e.unit_id=(SELECT unit_id FROM current_attempt) AND e.question_id=item.question_id
+           ) END AS has_points,
            item.section_id, item.label AS "group", item.instructions, item.item_no,
            question.prompt, question.presentation, item.selected_option_id, item.result,
            CASE WHEN material.id IS NOT NULL THEN jsonb_build_object(
@@ -108,11 +113,14 @@ SELECT to_jsonb(attempt) || jsonb_build_object(
     ), '[]'::jsonb),
     'summary', (SELECT to_jsonb(summary) FROM summary)
 ) || CASE WHEN $4::int IS NULL OR attempt.practice_filter ? 'scope' THEN '{}'::jsonb ELSE jsonb_build_object(
-    'item_index', coalesce((
+    'item_index', CASE WHEN attempt.mode='unit_practice' THEN (
+        SELECT jsonb_agg(jsonb_build_object('id',id,'position',position,'answered_at',answered_at) ORDER BY position)
+        FROM all_visible
+    ) ELSE coalesce((
         SELECT jsonb_agg(jsonb_build_object(
             'id', i.id, 'position', i.position, 'section_id', i.section_id, 'skill', (SELECT skill FROM question_types WHERE code=q.type_code),
             'section_no', i.section_no, 'group_id', i.group_id, 'group', i.label, 'item_no', i.item_no,
-            'selected_option_id', i.selected_option_id,
+            'selected_option_id', i.selected_option_id, 'answered_at',i.answered_at,
             'audio_clips', (
                 SELECT jsonb_agg(jsonb_build_object(
                     'asset_id', m.asset_id, 'start_ms', m.start_ms,
@@ -123,6 +131,6 @@ SELECT to_jsonb(attempt) || jsonb_build_object(
             )
         ) ORDER BY i.position, i.id)
         FROM all_visible i JOIN questions q ON q.id = i.question_id
-    ), '[]'::jsonb)
+    ), '[]'::jsonb) END
 ) END
 FROM current_attempt AS attempt;

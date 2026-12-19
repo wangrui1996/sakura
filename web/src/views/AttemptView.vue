@@ -1,4 +1,7 @@
 <script setup>
+import UnitPractice from '../components/UnitPractice.vue'
+import {duration} from '../utils/domain.js'
+import {ask,toast} from '../stores/feedback.js'
 import { computed, ref, onMounted, onBeforeUnmount, provide } from 'vue'
 import { useRoute,useRouter,onBeforeRouteLeave } from 'vue-router'
 import { api } from '../api/client.js'
@@ -45,8 +48,37 @@ const saving=ref(new Set())
 const saveErrors=ref(new Map())
 const fetching=ref(false)
 let timer,disposed=false,lastPoll=0
+const unit=computed(()=>attempt.value?.mode==='unit_practice')
+const unitActive=computed(()=>unit.value && !submitted.value)
+async function retryWrong(){
+  if(busy.value)return
+  busy.value=true
+  actionError.value=''
+  try{
+    const a=attempt.value
+    if(!isGuest){
+      const next=await api.start({mode:'unit_practice',unit_id:a.unit_id,wrong_from:a.id})
+      if(!disposed)await router.push('/attempts/'+next.id)
+    }else{
+      const questions=a.items.filter(q=>q.result==='wrong').map(q=>({
+        ...q,correct_option_id:null,first:null,initialOption:null,draft:null
+      }))
+      guest.start({level:a.level,mode:a.mode,source:a,questions})
+      Object.assign(guest.get(),{unit_skill:a.unit_skill,unit_title:a.unit_title,started_at:new Date().toISOString(),practice_filter:{wrong_from:true}})
+      showWrong.value=false
+      apply(guestDetail(guest.get()))
+      window.scrollTo(0,0)
+    }
+  }catch(e){actionError.value=e.message}
+  finally{busy.value=false}
+}
 function select(item){currentId.value=item?.id??null;draft.value=item?.selected_option_id??null;actionError.value=''}
-function pick(data){const all=data.items||[];if(showWrong.value&&data.status==='submitted')return all.find(i=>i.result!=='correct');return all.find(i=>i.selected_option_id==null&&i.result==null)||all[0]}
+function pick(data){const all=data.items||[]
+  if(data.status==='active' && isExam(data.mode)){
+    const last=all.filter(i=>i.answered_at).sort((a,b)=>Date.parse(b.answered_at)-Date.parse(a.answered_at))[0]
+    if(last)return last
+  }
+  if(showWrong.value&&data.status==='submitted')return all.find(i=>i.result!=='correct');return all.find(i=>i.selected_option_id==null&&i.result==null)||all[0]}
 function apply(data){
   if(disposed)return
   if(!isGuest && data.status==='active' && isExam(data.mode)){
@@ -129,10 +161,10 @@ async function load(initial=true){
 async function loadFavorites(){favLoaded.value=false;favoriteError.value='';try{const rows=await api.favorites();if(!disposed){favorites.value=new Set(rows.map(r=>r.question_id));favLoaded.value=true}}catch(e){if(!disposed)favoriteError.value=e.message}}
 async function save(option){if(busy.value||fetching.value||!writable.value||option==null)return;busy.value=true;actionError.value='';const item=current.value;try{if(isGuest){const local=guest.get();await answerGuest(local,item.id,option,api.questionAnswer);if(!disposed)apply(guestDetail(local))}else{await api.answer(id,item.id,option);if(disposed)return;const data=await api.attempt(id);apply(data)}}catch(e){if(!disposed){const msg=e.message;await load(false);actionError.value=msg}}finally{busy.value=false}}
 function selectOption(option){draft.value=option;if(exam.value)save(option)}
-async function toggleFavorite(item=current.value){if(favBusy.value||!item)return;favBusy.value=true;favoriteError.value='';const qid=item.question_id, value=!favorites.value.has(qid);try{await api.favorite(qid,value);if(value)favorites.value.add(qid);else favorites.value.delete(qid)}catch(e){favoriteError.value=e.message}finally{favBusy.value=false}}
+async function toggleFavorite(item=current.value){if(favBusy.value||!item)return;favBusy.value=true;favoriteError.value='';const qid=item.question_id, value=!favorites.value.has(qid);try{await api.favorite(qid,value);if(value)favorites.value.add(qid);else favorites.value.delete(qid);toast(value?'已收藏':'已取消收藏')}catch(e){favoriteError.value=e.message}finally{favBusy.value=false}}
 async function submit(){if(busy.value||fetching.value||submitted.value||saving.value.size)return;
-if(saveErrors.value.size && !window.confirm('有答案保存失败，继续交卷将按已保存的答案判分。确认继续？'))return;
-if(!window.confirm(`确认交卷？目前已答 ${answered.value} / ${summary.value.total??0} 题，未作答题目将记为未答。`))return;busy.value=true;actionError.value='';try{if(isGuest){const local=guest.get();await finishGuest(local);apply(guestDetail(local))}else apply(await api.submit(id))}catch(e){actionError.value=e.message}finally{busy.value=false}}
+if(saveErrors.value.size && !await ask('有答案保存失败，继续交卷将按已保存的答案判分。确认继续？'))return;
+if(!await ask(`确认交卷？目前已答 ${answered.value} / ${summary.value.total??0} 题，未作答题目将记为未答。`))return;busy.value=true;actionError.value='';try{if(isGuest){const local=guest.get();await finishGuest(local);apply(guestDetail(local))}else apply(await api.submit(id))}catch(e){actionError.value=e.message}finally{busy.value=false}}
 async function advance(action){
   if(busy.value || fetching.value || saving.value.size || saveErrors.value.size || !stage.value)return
   busy.value=true
@@ -155,13 +187,20 @@ function tick(){
 }
 function filterWrong(){showWrong.value=!showWrong.value;if(!visible.value.some(i=>i.id===currentId.value))select(visible.value[0])}
 function move(delta){const i=index.value+delta;if(i>=0&&i<visible.value.length)select(visible.value[i])}
-onMounted(async()=>{await load();if(disposed)return;if(!isGuest)loadFavorites();api.types(attempt.value?.level||auth.level).then(rows=>{if(!disposed)typeNames.value=Object.fromEntries(rows.map(t=>[t.code,t.name_zh]))}).catch(()=>{});timer=setInterval(tick,1000)})
+onMounted(async()=>{await load();if(disposed)return;if(unitActive.value)return;if(!isGuest)loadFavorites();api.types(attempt.value?.level||auth.level).then(rows=>{if(!disposed)typeNames.value=Object.fromEntries(rows.map(t=>[t.code,t.name_zh]))}).catch(()=>{});timer=setInterval(tick,1000)})
 onBeforeUnmount(()=>{disposed=true;clearInterval(timer);audioCache.dispose();if(isGuest)guest.clear()})
-onBeforeRouteLeave(()=>{if(isGuest&&attempt.value&&!submitted.value)return window.confirm('游客练习不会保存，离开后本次进度将丢失。确认离开？');if(auth.state.user&&exam.value&&stage.value?.started_at&&!submitted.value&&!disposed&&attempt.value&&route.name!=='result')return window.confirm('离开后考试仍会计时，可以从学习记录继续。确认离开？')})
+onBeforeRouteLeave(async()=>{if(isGuest&&attempt.value&&!submitted.value)return await ask('游客练习不会保存，离开后本次进度将丢失。确认离开？');if(auth.state.user&&exam.value&&stage.value?.started_at&&!submitted.value&&!disposed&&attempt.value&&route.name!=='result')return await ask('离开后考试仍会计时，可以从学习记录继续。确认离开？')})
 </script>
-<template><div v-if="!exam || submitted" class="page-heading"><RouterLink v-if="returnToLearning" :to="returnToLearning">← 返回学习内容</RouterLink><p class="eyebrow" lang="ja">{{submitted?'結果と解説':'練習問題'}}</p><h1>{{exam ? paperName(attempt) : attempt ? `${attempt.level} · ${modes[attempt.mode]}` : '练习详情'}}</h1>
-<p v-if="attempt?.practice_filter" class="muted">{{ practiceSummary(attempt.practice_filter,typeNames) }}</p>
+<template>
+<UnitPractice v-if="unitActive" :attempt="attempt" :personal="!isGuest" @finished="apply"/>
+<template v-else>
+<div v-if="!exam || submitted" class="page-heading"><RouterLink v-if="returnToLearning" :to="returnToLearning">← 返回学习内容</RouterLink><p class="eyebrow" lang="ja">{{submitted?'結果と解説':'練習問題'}}</p><h1>{{exam ? paperName(attempt) : attempt ? `${attempt.level} · ${modes[attempt.mode]}` : '练习详情'}}</h1>
+<p v-if="attempt?.practice_filter?.scope" class="muted">{{ practiceSummary(attempt.practice_filter,typeNames) }}</p>
 <p>{{submitted?(isGuest?'查看本次判分结果，登录后练习可查看解析。':'查看判分结果、听力原文和答案解析。'):exam?'考试期间不显示正确答案，交卷后统一判分。':isGuest?'选择答案后确认，立即显示判分。':'选择答案后确认，立即显示判分与解析。'}}</p><p v-if="isGuest" class="muted">游客模式 · {{exam?'浏览器计时 · ':''}}本次成绩仅在当前页面显示，刷新或离开后不保留。</p></div><PageState :loading="loading" :error="error" @retry="load()"><template v-if="attempt"><div v-if="submitted" class="metric-grid result-metrics"><div class="panel metric"><span>正确率（非 JLPT 换算分）</span><strong>{{percent(summary.correct,summary.total)}}</strong></div><div class="panel metric"><span>正确 / 总题数</span><strong>{{summary.correct}} / {{summary.total}}</strong></div><div class="panel metric"><span>错误</span><strong>{{summary.wrong}}</strong></div><div class="panel metric"><span>未答</span><strong>{{summary.unanswered}}</strong></div></div><div v-else-if="!exam" class="panel progress-panel"><div><strong>作答进度 {{answered}} / {{summary.total}}</strong><progress :max="summary.total||1" :value="answered"></progress></div><button class="primary" :disabled="busy||fetching||saving.size>0" @click="submit">交卷</button></div><section v-if="submitted&&typeSummary.length" class="panel table-scroll"><h2>各题型作答统计</h2><table><thead><tr><th>题型</th><th>总数</th><th>正确</th><th>错误</th><th>未答</th><th>正确率</th></tr></thead><tbody><tr v-for="row in typeSummary" :key="row.code"><td>{{typeNames[row.code]||row.code}}</td><td>{{row.total}}</td><td>{{row.correct}}</td><td>{{row.wrong}}</td><td>{{row.unanswered}}</td><td>{{percent(row.correct,row.total)}}</td></tr></tbody></table></section>
+<div v-if="unit && submitted" class="learning-actions">
+  <span class="muted">{{attempt.unit_title}} · 首次成绩 <template v-if="attempt.submitted_at">· 用时 {{duration(Date.parse(attempt.submitted_at)-Date.parse(attempt.started_at))}}</template></span>
+  <button v-if="summary.wrong" class="primary" :disabled="busy" @click="retryWrong">仅重练错题（{{summary.wrong}}）</button>
+</div>
 <section v-if="exam&&submitted" class="panel">
   <h2>考试用时 {{clock(elapsed)}}</h2>
   <p v-for="s in sections" :key="s.id">{{s.title}} · {{clock(sectionTime(s,now))}} / {{clock(s.duration_seconds*1000)}}</p>
@@ -202,8 +241,8 @@ onBeforeRouteLeave(()=>{if(isGuest&&attempt.value&&!submitted.value)return windo
     <div class="question-nav"><button class="secondary" :disabled="index<=0||busy" @click="move(-1)">← 上一题</button><button class="secondary" :disabled="index>=visible.length-1||busy" @click="move(1)">下一题 →</button></div></div><div v-else class="panel state">{{submitted?'没有符合条件的题目。':'暂无试题。'}}</div><aside class="panel answer-sheet"><h2>答题卡</h2><label v-if="submitted" class="check-label"><input type="checkbox" :checked="showWrong" @change="filterWrong"> 仅看错题及未答</label><div v-for="group in groups" :key="group.items[0].id" class="sheet-group">
 <strong v-if="group.label" class="sheet-label">{{group.label}}</strong>
 <div class="answer-grid"><button v-for="item in group.items" :key="item.id" :class="[item.result|| (item.selected_option_id!=null?'done':''), {current:item.id===currentId}]" :disabled="busy" @click="select(item)" :aria-current="currentId===item.id?'step':undefined">{{numberOf(item).number}}</button></div></div>
-<p class="muted">{{submitted?'绿色：正确；红色：错误；灰色：未答。':'绿色代表正确，红色代表错误。'}}</p><RouterLink v-if="submitted && attempt.practice_filter" class="primary button retry-practice" :to="practiceLink(attempt)">{{attempt.practice_filter.random || isGuest ? '按相同条件再练' : '继续专项训练'}}</RouterLink>
-<RouterLink v-if="submitted&&isGuest" class="secondary button" to="/">返回首页</RouterLink><RouterLink v-else-if="submitted" class="secondary button" to="/history">返回学习记录</RouterLink></aside></div></template></PageState><RouterLink v-if="isGuest&&error" class="secondary button" to="/training/specialized">重新开始训练</RouterLink></template>
+<p class="muted">{{submitted?'绿色：正确；红色：错误；灰色：未答。':'绿色代表正确，红色代表错误。'}}</p><RouterLink v-if="submitted && attempt.practice_filter?.scope" class="primary button retry-practice" :to="practiceLink(attempt)">{{attempt.practice_filter.random || isGuest ? '按相同条件再练' : '继续专项训练'}}</RouterLink>
+<RouterLink v-if="submitted&&isGuest" class="secondary button" to="/">返回首页</RouterLink><RouterLink v-else-if="submitted" class="secondary button" to="/history">返回学习记录</RouterLink></aside></div></template></PageState><RouterLink v-if="isGuest&&error" class="secondary button" to="/training/specialized">重新开始训练</RouterLink></template></template>
 
 <style scoped>
 .study-paper{container:practice / inline-size;min-width:0;grid-template-columns:minmax(0,1fr);border-radius:6px;gap:20px;overflow-wrap:anywhere}

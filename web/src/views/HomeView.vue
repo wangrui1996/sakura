@@ -1,14 +1,70 @@
 <script setup>
-import NavIcon from '../components/NavIcon.vue'
-import { homeCards as cards, attemptPath } from '../utils/navigation.js'
-import { ref, onMounted, computed } from 'vue'
-import { api } from '../api/client.js'
+import { ref,computed,onMounted } from 'vue'
 import { auth } from '../stores/auth.js'
-import { modes, percent, dateText } from '../utils/domain.js'
+import { api } from '../api/client.js'
+import { homeCards,attemptPath } from '../utils/navigation.js'
+import { percent,dateText } from '../utils/domain.js'
+import { itemPath,learningNames } from '../utils/learning.js'
+import { recordTitle } from '../utils/records.js'
 import PageState from '../components/PageState.vue'
-const loading = ref(true), error = ref(''), stats = ref([]), history = ref([]), mistakes = ref([]), favorites = ref([])
-const total = computed(() => stats.value.find(row => row.mode == null) || {})
-async function load() { if (!auth.state.user) { loading.value=false; return } loading.value=true; error.value=''; try { [stats.value, history.value, mistakes.value, favorites.value] = await Promise.all([api.statistics({}),api.history(),api.mistakes(),api.favorites()]) } catch(e) { error.value=e.message } finally { loading.value=false } }
+import AbilityBars from '../components/AbilityBars.vue'
+import NavIcon from '../components/NavIcon.vue'
+const user=auth.state.user,level=auth.level
+const loading=ref(!!user),error=ref(''),history=ref([]),stats=ref([]),positions=ref([]),learning=ref([]),wrong=ref(0)
+const total=computed(()=>stats.value.find(r=>!r.mode)||{})
+const active=computed(()=>history.value.filter(r=>r.level===level && r.status==='active').slice(0,3))
+const cards=homeCards.filter(c=>/^\/(training|papers)|mistakes/.test(c.to))
+async function load(){
+  if(!user)return
+  loading.value=true;error.value=''
+  try{
+    const [list,s,items,summary,m]=await Promise.all([api.history(),api.statistics({level}),api.positions(level),api.learningStatistics({level}),api.mistakes()])
+    history.value=list;stats.value=s;learning.value=summary;wrong.value=m.length
+    positions.value=items.filter((r,i)=>items.findIndex(x=>x.skill===r.skill)===i)
+  }catch(e){error.value=e.message}finally{loading.value=false}
+}
 onMounted(load)
 </script>
-<template><section class="hero"><div><p class="eyebrow">YOUR STUDY SPACE · {{auth.level}}</p><h1>{{auth.state.user ? auth.state.user.login_name + '，你好！' : '欢迎学习日语！'}}</h1><p>今日も一緒に頑張りましょう。<br>选择适合你的训练，继续积累日语能力。</p><RouterLink class="primary button" to="/learning/vocabulary">开始学习 →</RouterLink></div><div class="hero-art" aria-hidden="true">桜<span>SAKURA</span></div></section><PageState v-if="auth.state.user" :loading="loading" :error="error" @retry="load"><div class="metric-grid"><div class="panel metric"><span>已结算题目</span><strong>{{total.total ?? 0}}</strong><small>当前等级</small></div><div class="panel metric"><span>累计正确率</span><strong>{{percent(total.correct,total.total)}}</strong><small>按题目数计算</small></div><div class="panel metric"><span>待复习错题</span><strong>{{mistakes.length}}</strong><small>尚未掌握</small></div><div class="panel metric"><span>收藏题目</span><strong>{{favorites.length}}</strong><small>个人题库</small></div></div></PageState><div v-else class="panel list-toolbar"><div><strong>无需登录即可练习</strong><p class="muted">登录后可保存学习记录、错题、收藏及学习统计。</p></div><RouterLink class="secondary button" to="/login">登录</RouterLink></div><div class="section-heading"><h2>选择学习与训练方式</h2><span class="muted">目标等级 {{auth.level}}</span></div><div class="card-grid"><RouterLink v-for="card in cards" :key="card.to" class="panel action-card" :to="card.to"><span class="tile-icon"><NavIcon :name="card.icon"/></span><h3>{{card.name}}</h3><p>{{card.desc}}</p><span class="action-arrow">开始 →</span></RouterLink></div><div v-if="auth.state.user" class="section-heading"><h2>最近学习</h2><RouterLink to="/history">全部记录 →</RouterLink></div><div class="panel" v-if="auth.state.user&&!loading&&!error"><p v-if="!history.length" class="muted">还没有学习记录。</p><div v-for="row in history.slice(0,5)" :key="row.id" class="list-row"><div><strong>{{row.level}} · {{modes[row.mode]}}</strong><small>{{dateText(row.started_at)}}</small></div><RouterLink :to="attemptPath(row)">{{row.status==='submitted'?'查看结果':'继续作答'}} →</RouterLink></div></div></template>
+<template>
+  <div class="page-heading"><p class="eyebrow">JLPT　{{level}}</p>
+    <h1>{{user?user.login_name+'，你好！':'欢迎学习日语！'}}</h1><p lang="ja">今日も一緒に頑張りましょう。</p>
+  </div>
+  <PageState :loading="loading" :error="error" @retry="load">
+    <template v-if="user">
+      <div class="metric-grid">
+        <RouterLink class="panel metric" v-for="r in learning" :key="r.skill" :to="'/learning/'+r.skill">
+          <span>{{learningNames[r.skill]}}</span><strong>{{r.learned}} / {{r.total}}</strong><progress :aria-label="learningNames[r.skill]" :value="r.learned" :max="r.total||1"/>
+        </RouterLink>
+        <RouterLink class="panel metric" to="/statistics"><span>累计正确率</span><strong>{{percent(total.correct,total.total)}}</strong><small>已结算 {{total.total||0}} 题</small></RouterLink>
+        <RouterLink class="panel metric" to="/review/mistakes"><span>待复习错题</span><strong>{{wrong}}</strong><small>进入错题本 →</small></RouterLink>
+      </div>
+      <section v-if="positions.length || active.length" class="panel"><h2>继续学习</h2>
+        <RouterLink class="list-row" v-for="r in positions" :key="r.skill" :to="itemPath(r.skill,r.item_id)">
+          <span>{{r.title}} · <b lang="ja">{{r.label}}</b></span>继续浏览 →
+        </RouterLink>
+        <RouterLink v-for="r in active" :key="r.id" class="list-row" :to="attemptPath(r)">
+          <span>{{recordTitle(r)}} · 已答 {{r.answered}} / {{r.total}}</span>继续作答 →
+        </RouterLink>
+      </section>
+    </template>
+    <section v-else class="panel list-toolbar">游客可直接学习和练习，登录后可同步进度。<RouterLink class="primary button" to="/login">登录</RouterLink></section>
+    <div class="shortcuts">
+      <RouterLink v-for="c in user?cards:homeCards.filter(c=>!c.to.startsWith('/review'))" :key="c.to" class="panel action-card" :to="c.to">
+        <NavIcon :name="c.icon"/>{{c.name}}
+      </RouterLink>
+    </div>
+    <template v-if="user">
+      <AbilityBars :rows="stats"/>
+      <section class="panel"><div class="section-heading"><h2>最近记录</h2><RouterLink to="/history">全部记录 →</RouterLink></div>
+        <p v-if="!history.length" class="muted">完成第一次练习后，这里会显示作答记录。</p>
+        <RouterLink v-for="r in history.slice(0,5)" :key="r.id" class="list-row" :to="attemptPath(r)"><span>{{recordTitle(r)}}<small>{{dateText(r.started_at)}}</small></span>{{r.status==='active'?'继续作答':percent(r.correct,r.total)}} →</RouterLink>
+      </section>
+    </template>
+  </PageState>
+</template>
+<style scoped>
+.shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.shortcuts a{flex-direction:row;align-items:center;font-weight:600;color:var(--green)}
+.list-row span{flex:1;overflow-wrap:anywhere;color:var(--ink)}
+@media(max-width:680px){.shortcuts{grid-template-columns:1fr 1fr}.shortcuts a{padding:12px;font-size:14px}}
+</style>

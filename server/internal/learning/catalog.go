@@ -10,6 +10,8 @@ import (
 )
 
 func Register(a p.API) {
+	a.Route("GET /api/v1/me/learning/positions", true, positions)
+	a.Route("PUT /api/v1/me/learning/positions", true, remember)
 	a.Route("GET /api/v1/learning/units", false, units)
 	a.Route("GET /api/v1/learning/units/{id}", false, unitDetail)
 	a.Route("GET /api/v1/learning/units/{id}/items", false, unitItems)
@@ -38,11 +40,6 @@ var grammar = itemKind{"grammar_points", "user_grammar_progress", "grammar_id", 
 // The first query resolves the source level. The second is a FROM/WHERE fragment, with source ID $1.
 func PracticeQueries(kind string) (levelSQL, questionSQL string) {
 	switch kind {
-	case "unit":
-		levelSQL = "select level from learning_units where id=$1"
-		questionSQL = `from unit_questions l join learning_units u on u.id=l.unit_id
-            join questions q on q.id=l.question_id join question_types t on t.code=q.type_code
-            where l.unit_id=$1 and q.status='published' and q.level=u.level and t.skill=u.skill`
 	case "vocabulary", "grammar":
 		k := vocabulary
 		if kind == "grammar" {
@@ -106,9 +103,27 @@ func unitItems(r p.Request) (any, error) {
 	if skill == "grammar" {
 		k = grammar
 	}
+	if r.URL.Query().Has("question_id") {
+		return linkedItems(r, k, id)
+	}
 	return r.List(`select `+k.columns+` from `+k.table+` i where i.unit_id=$1
         and ($2='' or strpos(lower(concat_ws(' ',i.`+k.label+`,i.reading,i.meaning)),lower($2))>0)
         order by i.position`, id, strings.TrimSpace(r.URL.Query().Get("q")))
+}
+
+// 仅在打开抽屉时读取本题关联的内容。公开请求的 User.ID 为零，不读取个人状态。
+func linkedItems(r p.Request, k itemKind, unit any) (any, error) {
+	q, err := strconv.ParseInt(r.URL.Query().Get("question_id"), 10, 64)
+	if err != nil || q <= 0 || unit == nil {
+		return nil, p.Bad("请指定单元和题目")
+	}
+	return r.List(`select `+k.columns+`,i.content,
+        coalesce(s.is_learned,false) is_learned,coalesce(s.is_favorite,false) is_favorite
+        from `+k.table+` i
+        join `+k.skill+`_questions link on link.`+k.key+`=i.id
+        join questions q on q.id=link.question_id
+        left join `+k.progress+` s on s.`+k.key+`=i.id and s.user_id=$3 and $3>0
+        where i.unit_id=$1 and q.id=$2 and q.status='published' order by i.position`, unit, q, r.User.ID)
 }
 
 func unitQuestions(r p.Request) (any, error) {
@@ -116,12 +131,20 @@ func unitQuestions(r p.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	levelSQL, source := PracticeQueries("unit")
-	var level string
-	if err = r.DB.QueryRowContext(r.Context(), levelSQL, id).Scan(&level); err != nil {
+	page, err := r.ItemPage()
+	if err != nil {
 		return nil, err
 	}
-	return r.List(`select `+question.PublicColumns+`,q.id as question_id,l.position,l.paper_id,l.paper_item_id,l.section_id,l.group_id,l.label as "group",l.instructions,l.item_no `+source+` order by l.position`, id)
+	return p.Object(r.Context(), r.DB, `with all_visible as (
+      select l.*,q.material_id block_material from unit_questions l join questions q on q.id=l.question_id
+      where l.unit_id=$1 and q.status='published'
+    ), page as (select * from all_visible order by position limit `+p.BlockLimit("$2", "$3")+` offset $2::int)
+    select jsonb_build_object('unit_title',u.title,'unit_skill',u.skill,'level',u.level,
+      'item_index',coalesce((select jsonb_agg(jsonb_build_object('id',l.question_id,'position',l.position,'material_id',l.block_material) order by l.position) from all_visible l),'[]'::jsonb),
+      'items',coalesce((select jsonb_agg(to_jsonb(x) order by position) from (
+        select `+question.PublicColumns+`,exists(select from example_sources e where e.unit_id=u.id and e.question_id=q.id) as has_points,l.position,l.group_id,l.label as "group",l.instructions,l.item_no,u.skill
+        from page l join questions q on q.id=l.question_id) x),'[]'::jsonb))
+    from learning_units u where u.id=$1`, id, page.Offset, page.Limit)
 }
 
 func itemDetail(r p.Request, k itemKind) (any, error) {

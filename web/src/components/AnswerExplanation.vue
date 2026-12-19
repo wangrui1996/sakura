@@ -1,6 +1,6 @@
 <script setup>
 import { chooseNumber, results } from '../utils/domain.js'
-const props = defineProps({item:Object,guest:Boolean,personal:Boolean})
+const props = defineProps({item:Object,collapseCorrect:Boolean,guest:Boolean,personal:Boolean})
 function choice(id) {
   const options = props.item.options || []
   const index = options.findIndex(o => o.id === id)
@@ -16,7 +16,7 @@ function choice(id) {
     </div>
     <p v-if="guest" class="muted"><RouterLink to="/login">登录</RouterLink> 后重新开始练习，可查看解析及听力原文。游客记录不会保存。</p>
     <template v-else-if="personal">
-      <details v-if="item.explanation" open>
+      <details v-if="item.explanation" :open="!collapseCorrect || item.result!=='correct'">
         <summary><span lang="ja">解説</span> 答案解析</summary>
         <p class="pre">{{item.explanation}}</p>
       </details>

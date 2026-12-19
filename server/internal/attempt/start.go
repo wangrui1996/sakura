@@ -7,6 +7,7 @@ import (
 )
 
 type startInput struct {
+	WrongFrom    int64  `json:"wrong_from"`
 	Mode         string `json:"mode"`
 	PaperID      int64  `json:"paper_id"`
 	UnitID       int64  `json:"unit_id"`
@@ -19,6 +20,9 @@ func start(r p.Request) (any, error) {
 	var b startInput
 	if e := r.Decode(&b); e != nil {
 		return nil, e
+	}
+	if b.WrongFrom < 0 || b.WrongFrom != 0 && b.Mode != "unit_practice" {
+		return nil, p.Bad("错题来源无效")
 	}
 	var paper, unit, vocabulary, grammar any
 	var sourceKind string
@@ -79,6 +83,18 @@ func start(r p.Request) (any, error) {
 				return e
 			}
 		}
+		if paper != nil {
+			if _, err := tx.ExecContext(ctx, "select id from users where id=$1 for update", r.User.ID); err != nil {
+				return err
+			}
+			err := tx.QueryRowContext(ctx, "select id from attempts where user_id=$1 and paper_id=$2 and mode=$3 and level=$4 and status='active' and coalesce((practice_filter->>'wrong_from')::bigint,0)=$5 order by id desc limit 1", r.User.ID, paper, b.Mode, level, b.WrongFrom).Scan(&id)
+			if err == nil {
+				return nil
+			}
+			if err != sql.ErrNoRows {
+				return err
+			}
+		}
 		if exam(b.Mode) {
 			kind := "mock"
 			if b.Mode == "past_exam" {
@@ -94,6 +110,11 @@ func start(r p.Request) (any, error) {
 		}
 		if e := tx.QueryRowContext(ctx, "insert into attempts(user_id,level,mode,paper_id,unit_id,vocabulary_id,grammar_id) values($1,$2,$3,$4,$5,$6,$7) returning id", r.User.ID, level, b.Mode, paper, unit, vocabulary, grammar).Scan(&id); e != nil {
 			return e
+		}
+		if b.WrongFrom > 0 {
+			if _, err := tx.ExecContext(ctx, `update attempts set practice_filter=jsonb_build_object('wrong_from',$2::bigint) where id=$1`, id, b.WrongFrom); err != nil {
+				return err
+			}
 		}
 		var result sql.Result
 		var e error
@@ -113,7 +134,11 @@ func start(r p.Request) (any, error) {
                        row_number() OVER (ORDER BY i.section_pos,i.group_pos,i.item_pos),
                        ARRAY(SELECT id FROM question_options WHERE question_id = i.question_id ORDER BY source_no)
                 FROM paper_layout i JOIN available_papers p ON p.id=i.paper_id
-                WHERE i.paper_id=$2`, id, paper)
+                WHERE i.paper_id=$2 and ($3::bigint=0 or exists(
+                    select from attempts src join attempt_items old on old.attempt_id=src.id
+                    where src.id=$3 and src.user_id=$4 and src.mode='unit_practice' and src.paper_id=$2
+                      and src.status='submitted' and old.paper_item_id=i.paper_item_id and old.result='wrong'
+                ))`, id, paper, b.WrongFrom, r.User.ID)
 		} else if sourceKind != "" {
 			// 固定教材顺序，不随机抽题，也不受 limit 截断。公开题目与开练共用筛选条件。
 			result, e = tx.ExecContext(ctx, `INSERT INTO attempt_items

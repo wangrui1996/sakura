@@ -28,7 +28,7 @@ function instructions(row){
 }
 
 // 只构造显示索引，原始题目仍负责保存作答。分批追加时不改变此前的题号。
-export function practicePaper(items,types){
+export function practicePaper(items,types=[],unit=false){
   const skills=new Map(types.map(t=>[t.code,t.skill]))
   const rows=[]
   let group=0, materialStart=0
@@ -36,18 +36,25 @@ export function practicePaper(items,types){
     const prev=rows.at(-1)
     const skill=item.skill || skills.get(item.type_code)
     const shared=!!item.material_id && item.material_id===prev?.material_id && item.type_code===prev.type_code
-    const start=!prev || item.type_code!==prev.type_code || item.options.length!==prev.options.length ||
+    const start=!prev || (unit && (prev.originalGroup!==item.group_id || prev.presentation?.section!==item.presentation?.section)) || item.type_code!==prev.type_code || item.options.length!==prev.options.length ||
       (!shared && (skill==='reading' || item.type_code==='grammar_text'))
     if(start)group++
     if(!shared)materialStart=i
-    const row={...item,skill,group_id:group,position:i+1,section_no:i+1,shared,materialStart,startsGroup:start,
+    const row={...item,skill,originalGroup:item.group_id,group_id:group,position:i+1,section_no:i+1,shared,materialStart,startsGroup:start,
       audio_clips:(item.material?.media || []).filter(m=>m.role==='audio')}
-    if(start)row.instructions=instructions(row)
+    if(start)row.instructions=(unit && item.instructions) || instructions(row)
     rows.push(row)
   }
   const numbers=paperNumbers(rows)
   // 篇章文法原文中的空格编号不能被随机练习的流水号覆盖。
   for(const row of rows){
+    if(unit){
+      const label=numbers.byId.get(row.id)
+      const part=row.presentation?.section
+      if(part)label.title=part.replace('基础','基礎').replace('实战','実戦')
+      const n=String(row.presentation?.source_no || row.item_no || row.position)
+      Object.assign(label,{number:n,text:n,label:label.title+' · '+n})
+    }
     if(row.type_code!=='grammar_text')continue
     const n=row.prompt?.match(/^【(\d+)】に入る/)?.[1]
     if(n){

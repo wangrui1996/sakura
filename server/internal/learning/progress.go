@@ -17,6 +17,9 @@ func progressList(r p.Request, k itemKind) (any, error) {
 	if err = requireUnit(r, unit, k, level); err != nil {
 		return nil, err
 	}
+	if r.URL.Query().Has("question_id") {
+		return linkedItems(r, k, unit)
+	}
 	state := r.URL.Query().Get("state")
 	switch state {
 	case "", "all", "learned", "unlearned", "favorite":
@@ -24,7 +27,7 @@ func progressList(r p.Request, k itemKind) (any, error) {
 		return nil, p.Bad("无效学习状态")
 	}
 	return r.List(`select `+k.columns+`,u.level,u.position as unit_position,u.title as unit_title,
-        coalesce(s.is_learned,false) as is_learned,coalesce(s.is_favorite,false) as is_favorite,s.learned_at,s.updated_at
+        coalesce(s.is_learned,false) as is_learned,coalesce(s.is_favorite,false) as is_favorite,s.learned_at,s.updated_at,s.favorite_at
         from `+k.table+` i join learning_units u on u.id=i.unit_id
         left join `+k.progress+` s on s.`+k.key+`=i.id and s.user_id=$1
         where u.level=$2 and ($3::bigint is null or u.id=$3)
@@ -54,16 +57,18 @@ func patchProgress(r p.Request, k itemKind) (any, error) {
 	// INSERT SELECT returns no row for a nonexistent item. ON CONFLICT updates only supplied fields,
 	// so independent favorite/learned actions cannot overwrite one another; retain first completion time.
 	return p.Object(r.Context(), r.DB, `with changed as (
-        insert into `+k.progress+` as s (user_id,`+k.key+`,is_learned,is_favorite,learned_at)
+        insert into `+k.progress+` as s (user_id,`+k.key+`,is_learned,is_favorite,learned_at,favorite_at)
         select $1,i.id,coalesce($3::boolean,false),coalesce($4::boolean,false),
-            case when $3::boolean then now() else null end from `+k.table+` i where i.id=$2
+            case when $3::boolean then now() else null end,case when $4::boolean then now() end from `+k.table+` i where i.id=$2
         on conflict (user_id,`+k.key+`) do update set
             is_learned=coalesce($3::boolean,s.is_learned),
             is_favorite=coalesce($4::boolean,s.is_favorite),
             learned_at=case when $3::boolean is null then s.learned_at
                 when $3::boolean then coalesce(s.learned_at,now()) else null end,
+            favorite_at=case when $4::boolean is null then s.favorite_at
+                when $4::boolean then coalesce(s.favorite_at,now()) else null end,
             updated_at=now()
-        returning `+k.key+` as id,is_learned,is_favorite,learned_at,updated_at
+        returning `+k.key+` as id,is_learned,is_favorite,learned_at,updated_at,favorite_at
     ) select to_jsonb(changed) from changed`, r.User.ID, id, b.Learned, b.Favorite)
 }
 
@@ -88,15 +93,18 @@ func progressUnits(r p.Request) (any, error) {
 	return r.List(countsCTE+`, scored as (
         select a.id,a.unit_id,a.submitted_at,round(100.0*count(*) filter(where i.result='correct')/count(*),2) accuracy
         from attempts a join attempt_items i on i.attempt_id=a.id
-        where a.user_id=$1 and a.level=$2 and a.mode='unit_practice' and a.status='submitted'
+        where a.user_id=$1 and a.level=$2 and a.mode='unit_practice' and a.practice_filter is null and a.status='submitted'
         group by a.id,a.unit_id,a.submitted_at
     ) select `+unitColumns+`,coalesce(c.learned,0) as learned_count,coalesce(c.favorite,0) as favorite_count,
         coalesce(round(100.0*c.learned/nullif(c.total,0),2),0) as completion_percent,
         coalesce(c.total>0 and c.learned=c.total,false) as is_completed,
+        pos.viewed_at,coalesce(pos.vocabulary_id,pos.grammar_id) as last_item_id,
         (select count(*) from scored s where s.unit_id=u.id) as practice_count,
+        (select a.id from attempts a join available_papers p on p.id=a.paper_id where a.user_id=$1 and a.unit_id=u.id and a.mode='unit_practice' and a.practice_filter is null and a.status='active' order by a.id desc limit 1) active_attempt_id,
         (select s.accuracy from scored s where s.unit_id=u.id order by s.submitted_at desc nulls last,s.id desc limit 1) as latest_accuracy_percent,
         (select max(s.accuracy) from scored s where s.unit_id=u.id) as best_accuracy_percent
         from learning_units u left join counts c on c.unit_id=u.id
+        left join learning_positions pos on pos.user_id=$1 and pos.unit_id=u.id
         where u.level=$2 and ($3='' or u.skill=$3) order by u.skill,u.position`, r.User.ID, level, skill)
 }
 

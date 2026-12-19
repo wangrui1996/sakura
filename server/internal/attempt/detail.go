@@ -4,10 +4,13 @@ import (
 	"database/sql"
 	_ "embed"
 	p "sakura/server/internal/platform"
+	"strings"
 )
 
 //go:embed detail.sql
-var detailSQL string
+var detailTemplate string
+
+var detailSQL = strings.Replace(detailTemplate, "/*unit_limit*/", p.BlockLimit("$3", "$4"), 1)
 
 func Register(a p.API) {
 	registerPractice(a)
@@ -33,10 +36,10 @@ func detail(r p.Request) (any, error) {
 		if r.Pattern == "GET /api/v1/attempts/{id}/result" && status != "submitted" {
 			return p.Conflict("请先交卷")
 		}
-		// 非考试练习和已提交的复盘需要全部题目，PostgreSQL LIMIT NULL 不限制行数。
+		// 例题、专项和已提交的复盘需要全部题目，PostgreSQL LIMIT NULL 不限制行数。
 		var limit *int
 		var offset int
-		if exam(mode) && status == "active" {
+		if (exam(mode) || mode == "unit_practice") && status == "active" {
 			page, err := r.ItemPage()
 			if err != nil {
 				return err

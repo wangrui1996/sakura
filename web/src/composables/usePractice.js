@@ -1,3 +1,4 @@
+import { practiceRow, usePracticeAnswer } from './usePracticeAnswer.js'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client.js'
@@ -65,9 +66,9 @@ export function usePractice(){
         id=response.id || 0
         if(response.summary) summary.value=response.summary
       }
-      for(const row of rows)items.value.push({...row,draft:row.selected_option_id,first:row.result})
+      for(const row of rows)items.value.push(practiceRow(row))
       page++
-      done.value=!rows.length
+      done.value=!!filter.value.question_id || !rows.length
     }catch(e){if(e.name!=='AbortError')error.value=e.message}
     finally{loading.value=false}
   }
@@ -86,33 +87,7 @@ export function usePractice(){
       await router.replace({path:route.path,query:specialized?{skill:filter.value.skill}:{...filter.value}})
     }
   }
-  async function confirm(row){
-    if(row.busy || row.result || !row.draft)return
-    row.busy=true
-    row.error=''
-    try{
-      if(!personal && !row.first)Object.assign(row,await api.questionAnswer(row.id))
-      if(personal){
-        if(row.first)await api.retry(id,row.id,row.draft)
-        else Object.assign(row,await api.answer(id,row.id,row.draft))
-      }
-      row.selected_option_id=row.draft
-      row.result=row.correct_option_id===row.draft?'correct':'wrong'
-      if(!row.first){
-        row.first=row.result
-        summary.value[row.result]++
-      }
-    }catch(e){row.error=e.message}
-    finally{row.busy=false}
-  }
-  async function favorite(row){
-    if(row.favBusy)return
-    row.favBusy=true
-    row.error=''
-    try{await api.favorite(row.question_id,!row.favorite);row.favorite=!row.favorite}
-    catch(e){row.error=e.message}
-    finally{row.favBusy=false}
-  }
+  const {confirm,favorite}=usePracticeAnswer(personal,()=>id,summary)
   async function end(){
     if(loading.value || saving.value)return
     loading.value=true
