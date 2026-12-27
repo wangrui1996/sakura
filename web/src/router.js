@@ -16,6 +16,7 @@ const routes = [
   { path: '/settings', name: 'settings', component: () => import('./views/SettingsView.vue'), meta: { public:true } },
   { path: '/login', name: 'login', component: AuthView, meta: { authPage: true } },
   { path: '/register', name: 'register', component: AuthView, meta: { authPage: true } },
+  { path: '/forgot-password', name: 'reset', component: AuthView, meta: { authPage: true } },
   { path: '/', name: 'home', component: HomeView, meta: { public: true } },
   { path: '/learning/:skill(vocabulary|grammar)', name: 'learning', component: LearningView, meta: { public: true } },
   { path: '/learning/units/:id(\\d+)', name: 'learning-unit', component: LearningUnitView, meta: { public: true } },

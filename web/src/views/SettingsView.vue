@@ -1,4 +1,6 @@
 <script setup>
+import AccountEmail from "../components/AccountEmail.vue"
+import { auth } from "../stores/auth.js"
 import {ref} from 'vue'
 import {compact,setCompact} from '../stores/navigation.js'
 import LevelSelect from '../components/LevelSelect.vue'
@@ -7,6 +9,7 @@ const error=ref('')
 <template>
   <div class="page-heading"><h1>个人设置</h1></div>
   <section class="panel prefs">
+    <template v-if="auth.state.user"><h2>账号邮箱</h2><AccountEmail/></template>
     <h2>学习目标</h2>
     <LevelSelect @error="error=$event"/>
     <p v-if="error" class="error" role="alert">{{error}}</p>

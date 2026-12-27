@@ -1,6 +1,10 @@
 <script setup>
 defineProps({name:String})
 const paths={
+  contact:"M3 5h18v14H3z M3 6l9 7 9-7",
+  support:"M12 21 3.5 12.5C-2 6.8 5.7-.5 12 6.1 18.3-.5 26 6.8 20.5 12.5Z",
+  copy:"M9 9h11v12H9z M15 6V3H4v12h2",
+  download:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
   circle:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
   check:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3.5 3.5L17 9',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',

@@ -20,6 +20,7 @@ import (
 	p "sakura/server/internal/platform"
 	"sakura/server/internal/question"
 	"sakura/server/internal/review"
+	"sakura/server/internal/site"
 	"sakura/server/migrations"
 	"syscall"
 	"time"
@@ -63,12 +64,15 @@ func run() error {
 		return nil
 	}
 	a := p.API{DB: dataBase, Mux: http.NewServeMux()}
-	account.Register(a)
+	if err := account.Register(ctx, a); err != nil {
+		return err
+	}
 	question.Register(a)
 	learning.Register(a)
 	paper.Register(a)
 	attempt.Register(a)
 	review.Register(a)
+	site.Register(a, os.Getenv("SITE_DIR"))
 	root := env("MEDIA_ROOT", "./media")
 	media.Register(a, root)
 	if err := admin.Register(a, root, os.Getenv("ADMIN_IMPORT_TOKEN")); err != nil {

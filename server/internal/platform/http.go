@@ -16,9 +16,11 @@ import (
 )
 
 type User struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"login_name"`
-	Level string `json:"target_level"`
+	Email    string `json:"email"`
+	Verified bool   `json:"email_verified"`
+	ID       int64  `json:"id"`
+	Name     string `json:"login_name"`
+	Level    string `json:"target_level"`
 }
 type Request struct {
 	*http.Request
@@ -57,7 +59,7 @@ func (a API) RouteLimit(pattern string, private bool, limit int64, h Handler) {
 		var err error
 		var out any
 		if private {
-			err = a.DB.QueryRowContext(r.Context(), `select u.id,u.login_name,u.target_level from users u join user_sessions s on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now()`, TokenHash(r)).Scan(&req.User.ID, &req.User.Name, &req.User.Level)
+			err = a.DB.QueryRowContext(r.Context(), `select u.id,u.login_name,u.target_level,u.email,u.email_verified from users u join user_sessions s on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now()`, TokenHash(r)).Scan(&req.User.ID, &req.User.Name, &req.User.Level, &req.User.Email, &req.User.Verified)
 			if errors.Is(err, sql.ErrNoRows) {
 				err = Failure{401, "请先登录"}
 			}
@@ -123,7 +125,7 @@ func (r Request) CatalogLevel() (string, error) {
 	}
 	if hash := TokenHash(r.Request); hash != nil {
 		var level string
-		err := r.DB.QueryRowContext(r.Context(), `select u.target_level from users u
+		err := r.DB.QueryRowContext(r.Context(), `select u.target_level,u.email,u.email_verified from users u
             join user_sessions s on s.user_id=u.id where s.token_hash=$1 and s.expires_at>now()`, hash).Scan(&level)
 		if err == nil {
 			return level, nil

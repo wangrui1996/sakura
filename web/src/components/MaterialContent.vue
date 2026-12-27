@@ -1,15 +1,19 @@
 <script setup>
 import { computed, defineComponent, h } from 'vue'
+import ReadingVoice from './ReadingVoice.vue'
+import { sentenceIndex } from '../utils/readingSentences.js'
 import MediaAsset from './MediaAsset.vue'
 
 const props = defineProps({
   material: Object,
+  reading: Boolean,
   exam: Boolean,
   disabled: Boolean
 })
 
+const contentSource = computed(() => props.material?.content)
 const blocks = computed(() => {
-  const content = props.material?.content
+  const content = contentSource.value
   return Array.isArray(content) ? content : content == null ? [] : [content]
 })
 
@@ -42,14 +46,19 @@ const blockedTags = new Set([
 ])
 const htmlNamespace = 'http://www.w3.org/1999/xhtml'
 
-function renderNodes(nodes) {
+const boundaries = new Set('p div section h2 h3 h4 br hr blockquote li dt dd caption th td tr'.split(' '))
+
+// Use the same sanitized tree for layout and narration. Build it once per text change.
+function renderNodes(nodes, index) {
   return Array.from(nodes).flatMap(node => {
-    if (node.nodeType === Node.TEXT_NODE) return [node.textContent]
+    if (node.nodeType === Node.TEXT_NODE) return [index ? { parts: index.add(node.textContent) } : node.textContent]
     if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== htmlNamespace) return []
 
     const tag = node.localName
     if (blockedTags.has(tag)) return []
-    const children = renderNodes(node.childNodes)
+    if (boundaries.has(tag)) index?.flush()
+    const children = renderNodes(node.childNodes, tag === 'rt' || tag === 'rp' ? null : index)
+    if (boundaries.has(tag)) index?.flush()
     if (!allowedTags.has(tag)) return children
 
     const attrs = {}
@@ -60,44 +69,58 @@ function renderNodes(nodes) {
       }
     }
 
-    const element = h(tag, attrs, children)
-    // 小屏幕仅让表格区域横向滚动，而不是撑宽整个答题页面。
-    return tag === 'table'
-      ? [h('div', { class: 'reading-table-scroll', tabindex: 0, role: 'region', 'aria-label': '資料の表' }, [element])]
-      : [element]
+    return [{ tag, attrs, children }]
   })
 }
 
-const SafeReadingHtml = defineComponent({
-  name: 'SafeReadingHtml',
-  props: { html: { type: String, default: '' } },
-  setup(props) {
-    const parsed = computed(() => {
-      // template 内容处于惰性状态；不将原始 HTML 插入页面。
+const documentModel = computed(() => {
+  const index = props.reading ? sentenceIndex() : null
+  const rows = blocks.value.map(block => {
+    const text = plain(block)
+    if (isHtml(block)) {
       const template = document.createElement('template')
-      template.innerHTML = props.html
+      template.innerHTML = text
       const prose = !template.content.querySelector('table, section, h2, h3, h4, ul, ol, dl')
-      return { children: renderNodes(template.content.childNodes), prose }
+      const nodes = renderNodes(template.content.childNodes, index)
+      index?.flush()
+      return { nodes, html: true, prose }
+    }
+    const nodes = text.split(/【([0-9]+(?:-[a-z])?)】/i).map((value,i) => {
+      if (i % 2) return { tag:'span', attrs:{ class:'blank' }, children:[value] }
+      return index ? { parts:index.add(value) } : value
     })
-    return () => h('div', {
-      class: ['material-text', 'material-html', { 'material-prose': parsed.value.prose }],
-      lang: 'ja'
-    }, parsed.value.children)
-  }
+    index?.flush()
+    return { nodes }
+  })
+  return { rows, sentences:index?.sentences || [] }
+})
+
+function draw(nodes, active) {
+  return nodes.flatMap(node => {
+    if (typeof node === 'string') return [node]
+    if (node.parts) return node.parts.map(({id,value}) => id < 0 ? value :
+      h('span', { class: { 'spoken-now': id===active } }, value))
+    const el = h(node.tag,node.attrs,draw(node.children,active))
+    return node.tag === 'table'
+      ? [h('div',{class:'reading-table-scroll',tabindex:0,role:'region','aria-label':'資料の表'},[el])]
+      : [el]
+  })
+}
+const MaterialBody = defineComponent({
+  props: { rows:Array, active:{type:Number,default:-1} },
+  setup: props => () => props.rows.map(row => h('div',{
+    class:['material-text',{'material-html':row.html,'material-prose':row.prose}],lang:'ja'
+  },draw(row.nodes,props.active)))
 })
 </script>
 
 <template>
   <section v-if="material" class="material" :class="{ 'material-rich': rich }">
     <h3 v-if="material.title && !rich" class="material-title" lang="ja">{{ material.title }}</h3>
-
-    <template v-for="(block, i) in blocks" :key="i">
-      <SafeReadingHtml v-if="isHtml(block)" :html="plain(block)" />
-      <div v-else-if="/【[0-9]+(?:-[a-z])?】/i.test(plain(block))" class="material-text" lang="ja"><span
-        v-for="(part,k) in plain(block).split(/【([0-9]+(?:-[a-z])?)】/i)" :key="k"
-        :class="{blank:k%2===1}">{{part}}</span></div>
-      <div v-else class="material-text" lang="ja">{{ plain(block) }}</div>
-    </template>
+    <ReadingVoice v-if="reading && documentModel.sentences.length" :sentences="documentModel.sentences" v-slot="{active}">
+      <MaterialBody :rows="documentModel.rows" :active="active"/>
+    </ReadingVoice>
+    <MaterialBody v-else :rows="documentModel.rows"/>
 
     <MediaAsset
       v-for="(media, i) in material.media || []"
@@ -110,6 +133,7 @@ const SafeReadingHtml = defineComponent({
 </template>
 
 <style scoped>
+.material :deep(.spoken-now){background:#ffeb9e;color:#513900;border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .material.material-rich{min-width:0;gap:0;padding:10px 0 16px;border:0;background:none;border-radius:0}
 .material-rich :deep(.material-html){
   min-width:0;max-width:100%;font-family:var(--mincho);line-height:2.05;

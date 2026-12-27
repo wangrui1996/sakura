@@ -22,6 +22,14 @@ async function request(path, { method = 'GET', body, signal, auth = true, blob =
   try { return await response.json() } catch { throw new ApiError('服务器返回的不是有效 JSON，请检查代理配置', response.status) }
 }
 export const api = {
+  site: () => request("/site", { auth: false }),
+  siteImage: path => (import.meta.env.BASE_URL || "/") + path.slice(1),
+  authConfig: () => request("/auth/config", { auth: false }),
+  captcha: () => request("/auth/captcha", { auth: false }),
+  emailCode: body => request("/auth/email-code", { method: "POST", body, auth: false }),
+  resetPassword: body => request("/auth/reset-password", { method: "POST", body, auth: false }),
+  sendVerification: body => request("/me/email-code", { method: "POST", body }),
+  verifyEmail: email_code => request("/me/verify-email", { method: "POST", body: { email_code } }),
   register: body => request('/auth/register', { method: 'POST', body, auth: false }),
   login: body => request('/auth/login', { method: 'POST', body, auth: false }),
   logout: () => request('/auth/logout', { method: 'POST' }),

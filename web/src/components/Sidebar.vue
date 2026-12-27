@@ -3,6 +3,18 @@ import { computed, ref, watch, nextTick, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { sections, trainingLinks, activePath } from '../utils/navigation.js'
 import NavIcon from './NavIcon.vue'
+import { useSite } from '../stores/site.js'
+import SiteDialog from './SiteDialog.vue'
+import ContactPanel from './ContactPanel.vue'
+import SupportPanel from './SupportPanel.vue'
+const { entries, refresh } = useSite()
+const selected = ref('')
+const current = computed(() => entries.value.find(entry => entry.key === selected.value))
+watch(current, entry => { if (!entry) selected.value = '' })
+function openSite(key) {
+  selected.value = key
+  refresh()
+}
 const props = defineProps({ compact:Boolean, drawer:Boolean })
 const emit = defineEmits(['toggle','close'])
 const route = useRoute()
@@ -60,6 +72,11 @@ onMounted(async()=>{
             <NavIcon name="settings"/><span v-if="!compact">个人设置</span>
           </RouterLink>
         </div>
+        <button v-for="entry in entries" :key="entry.key" class="fold site-link" :class="entry.key"
+          type="button" :title="compact ? entry.title : null" :aria-label="entry.title"
+          aria-haspopup="dialog" @click="openSite(entry.key)">
+          <NavIcon :name="entry.key"/><span v-if="!compact">{{ entry.title }}</span>
+        </button>
         <button v-if="!drawer" class="fold" :aria-label="compact?'展开导航':'收起导航'"
           :title="compact?'展开导航':'收起导航'" @click="emit('toggle')">
           <NavIcon :name="compact?'expand':'collapse'"/><span v-if="!compact">收起导航</span>
@@ -67,6 +84,10 @@ onMounted(async()=>{
       </footer>
     </div>
   </component>
+  <SiteDialog v-if="current" :key="current.key" :entry="current" @close="selected=''">
+    <ContactPanel v-if="current.email" :email="current.email"/>
+    <SupportPanel v-else :codes="current.codes" @missing="refresh"/>
+  </SiteDialog>
 </template>
 <style scoped>
 .side{height:100dvh;position:sticky;top:0;min-width:0;color:var(--ink);background:white;border:0;border-right:1px solid var(--line);padding:0}
@@ -94,8 +115,11 @@ button{background:none;border:0;color:inherit;font-weight:400}
 #skills{display:grid;margin:4px 0 5px 22px;padding-left:10px;border-left:1px solid #cbdacf}
 #skills a{padding:7px 13px;color:#53675e;font-size:14px;border-radius:6px;text-decoration:none}
 #skills .chosen{font-weight:bold;color:#21543d;background:#eff6ef}
-footer{border-top:1px solid var(--line);padding:6px 0 10px}
+footer{max-height:55dvh;overflow-y:auto;flex-shrink:0;border-top:1px solid var(--line);padding:6px 0 10px}
 .fold{width:100%;color:var(--muted)}
+.fold.site-link{justify-content:flex-start;color:#42594d}
+.site-link.support svg{color:#bb5972}
+.site-link.support:hover{background:#fceff1;color:#9a4055}
 .compact .rail{padding:0 8px}
 .compact .mast,.compact .row a,.compact .fold{justify-content:center;padding-inline:0}
 .compact section+section{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}

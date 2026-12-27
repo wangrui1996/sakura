@@ -9,6 +9,12 @@ let invalidated = () => {}
 let initialization
 function clear() { state.token = ''; state.user = null; sessionStorage.removeItem(KEY) }
 configureAuth(() => state.token, () => { clear(); invalidated() })
+function acceptSession(data) {
+  state.token = data.token
+  state.user = data.user
+  state.error = ''
+  sessionStorage.setItem(KEY, data.token)
+}
 export const auth = {
   state,
   get level() { return state.user?.target_level || state.guestLevel },
@@ -22,7 +28,8 @@ export const auth = {
     })()
     return initialization
   },
-  async login(credentials) { const data = await api.login(credentials); state.token = data.token; state.user = data.user; state.error = ''; sessionStorage.setItem(KEY, data.token) },
+  async login(body) { acceptSession(await api.login(body)) },
+  async register(body) { acceptSession(await api.register(body)) },
   async logout() { try { if (state.token) await api.logout() } finally { clear() } },
   async changeLevel(level) {
     if (!levels.includes(level)) throw new Error('无效等级')

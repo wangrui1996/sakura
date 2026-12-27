@@ -11,7 +11,7 @@ defineEmits(['choose','favorite'])
 </script>
 <template>
   <MaterialContent v-if="item.material && materialVisible" :material="paperMaterial(item.material,stream)"
-    :exam="stream" />
+    :exam="stream" :reading="item.skill === 'reading' || item.type_code?.startsWith('reading_')" />
   <div class="question-top">
     <strong lang="ja" class="paper-no" :class="{boxed:!number.listening}">{{ number.text }}</strong>
     <JapaneseText class="question-prompt" :item="item" :standalone="!stream && !item.group_id" />
