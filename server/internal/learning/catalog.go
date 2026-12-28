@@ -66,30 +66,6 @@ func unitFilters(r p.Request) (string, string, error) {
 	return level, skill, nil
 }
 
-const unitColumns = `u.id,u.level,u.skill,u.position,u.title,u.description,
-    (case when u.skill='vocabulary' then (select count(*) from vocabulary_items i where i.unit_id=u.id)
-        else (select count(*) from grammar_points i where i.unit_id=u.id) end) as item_count,
-    (select count(*) from unit_questions l join questions q on q.id=l.question_id
-        join question_types t on t.code=q.type_code where l.unit_id=u.id
-        and q.status='published' and q.level=u.level and t.skill=u.skill) as question_count`
-
-func units(r p.Request) (any, error) {
-	level, skill, err := unitFilters(r)
-	if err != nil {
-		return nil, err
-	}
-	return r.List(`select `+unitColumns+` from learning_units u
-        where u.level=$1 and ($2='' or u.skill=$2) order by u.skill,u.position`, level, skill)
-}
-
-func unitDetail(r p.Request) (any, error) {
-	id, err := r.ID("id")
-	if err != nil {
-		return nil, err
-	}
-	return p.Object(r.Context(), r.DB, `select to_jsonb(x) from (select `+unitColumns+` from learning_units u where u.id=$1) x`, id)
-}
-
 func unitItems(r p.Request) (any, error) {
 	id, err := r.ID("id")
 	if err != nil {
@@ -106,12 +82,14 @@ func unitItems(r p.Request) (any, error) {
 	if r.URL.Query().Has("question_id") {
 		return linkedItems(r, k, id)
 	}
-	return r.List(`select `+k.columns+` from `+k.table+` i where i.unit_id=$1
-        and ($2='' or strpos(lower(concat_ws(' ',i.`+k.label+`,i.reading,i.meaning)),lower($2))>0)
-        order by i.position`, id, strings.TrimSpace(r.URL.Query().Get("q")))
+	return r.List(`select `+k.progressColumns()+` from `+k.table+` i
+        join learning_units u on u.id=i.unit_id
+        left join `+k.progress+` s on s.`+k.key+`=i.id and s.user_id=$2 and $2>0
+        where i.unit_id=$1 and `+k.matches("$3")+` order by i.position`,
+		id, r.User.ID, strings.TrimSpace(r.URL.Query().Get("q")))
 }
 
-// 仅在打开抽屉时读取本题关联的内容。公开请求的 User.ID 为零，不读取个人状态。
+// 仅在打开抽屉时读取本题关联的内容。游客请求的 User.ID 为零，不读取个人状态。
 func linkedItems(r p.Request, k itemKind, unit any) (any, error) {
 	q, err := strconv.ParseInt(r.URL.Query().Get("question_id"), 10, 64)
 	if err != nil || q <= 0 || unit == nil {

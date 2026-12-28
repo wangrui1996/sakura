@@ -73,42 +73,16 @@ func patchProgress(r p.Request, k itemKind) (any, error) {
 }
 
 // Count actual knowledge points; absent progress means false. Unit completion is derived, not stored.
-const countsCTE = `with selected_units as (
-    select id from learning_units where level=$2 and ($3='' or skill=$3)
-), item_states as (
+const progressCounts = `, item_states as (
     select i.unit_id,coalesce(s.is_learned,false) learned,coalesce(s.is_favorite,false) favorite
-    from vocabulary_items i join selected_units u on u.id=i.unit_id left join user_vocabulary_progress s on s.vocabulary_id=i.id and s.user_id=$1
+    from vocabulary_items i join selected_units u on u.id=i.unit_id left join user_vocabulary_progress s on s.vocabulary_id=i.id and s.user_id=u.viewer_id
     union all
     select i.unit_id,coalesce(s.is_learned,false),coalesce(s.is_favorite,false)
-    from grammar_points i join selected_units u on u.id=i.unit_id left join user_grammar_progress s on s.grammar_id=i.id and s.user_id=$1
+    from grammar_points i join selected_units u on u.id=i.unit_id left join user_grammar_progress s on s.grammar_id=i.id and s.user_id=u.viewer_id
 ), counts as (
     select unit_id,count(*) as total,count(*) filter(where learned) as learned,
         count(*) filter(where favorite) as favorite from item_states group by unit_id
 )`
-
-func progressUnits(r p.Request) (any, error) {
-	level, skill, err := unitFilters(r)
-	if err != nil {
-		return nil, err
-	}
-	// Only submitted unit attempts contribute. Latest is ordered by submission time and id.
-	return r.List(countsCTE+`, scored as (
-        select a.id,a.unit_id,a.submitted_at,round(100.0*count(*) filter(where i.result='correct')/count(*),2) accuracy
-        from attempts a join attempt_items i on i.attempt_id=a.id
-        where a.user_id=$1 and a.level=$2 and a.mode='unit_practice' and a.practice_filter is null and a.status='submitted'
-        group by a.id,a.unit_id,a.submitted_at
-    ) select `+unitColumns+`,coalesce(c.learned,0) as learned_count,coalesce(c.favorite,0) as favorite_count,
-        coalesce(round(100.0*c.learned/nullif(c.total,0),2),0) as completion_percent,
-        coalesce(c.total>0 and c.learned=c.total,false) as is_completed,
-        pos.viewed_at,coalesce(pos.vocabulary_id,pos.grammar_id) as last_item_id,
-        (select count(*) from scored s where s.unit_id=u.id) as practice_count,
-        (select a.id from attempts a join available_papers p on p.id=a.paper_id where a.user_id=$1 and a.unit_id=u.id and a.mode='unit_practice' and a.practice_filter is null and a.status='active' order by a.id desc limit 1) active_attempt_id,
-        (select s.accuracy from scored s where s.unit_id=u.id order by s.submitted_at desc nulls last,s.id desc limit 1) as latest_accuracy_percent,
-        (select max(s.accuracy) from scored s where s.unit_id=u.id) as best_accuracy_percent
-        from learning_units u left join counts c on c.unit_id=u.id
-        left join learning_positions pos on pos.user_id=$1 and pos.unit_id=u.id
-        where u.level=$2 and ($3='' or u.skill=$3) order by u.skill,u.position`, r.User.ID, level, skill)
-}
 
 func statistics(r p.Request) (any, error) {
 	level, skill, err := unitFilters(r)
@@ -118,13 +92,13 @@ func statistics(r p.Request) (any, error) {
 	return Statistics(r, level, skill)
 }
 func Statistics(r p.Request, level, skill string) (any, error) {
-	return r.List(countsCTE+` select $2::text as level,k.skill,count(u.id) as unit_count,
+	return r.List(catalogScope+progressCounts+` select $2::text as level,k.skill,count(u.id) as unit_count,
         count(u.id) filter(where c.total>0 and c.learned=c.total) as completed_unit_count,
         coalesce(sum(c.total),0) as total,coalesce(sum(c.learned),0) as learned,
         coalesce(sum(c.favorite),0) as favorite,
         coalesce(round(100.0*sum(c.learned)/nullif(sum(c.total),0),2),0) as completion_percent
         from (values ('vocabulary'),('grammar')) k(skill)
-        left join learning_units u on u.skill=k.skill and u.level=$2
+        left join selected_units u on u.skill=k.skill
         left join counts c on c.unit_id=u.id where ($3='' or k.skill=$3)
         group by k.skill order by k.skill`, r.User.ID, level, skill)
 }
