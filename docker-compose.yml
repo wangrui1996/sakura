@@ -26,10 +26,10 @@ services:
     environment:
       DATABASE_URL: "postgresql://sakura:${DB_PASSWORD:-a076a01eda83dc9fa81ee3f1feb5997f0df3b6bd75710d7672c1e7d7220699ce}@db:5432/sakura?sslmode=disable"
       LISTEN_ADDR: 0.0.0.0:8080
-      MEDIA_ROOT: /media
+      STORAGE_ROOT: /storage
       ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
     volumes:
-      - ./media:/media:ro
+      - ${STORAGE_ROOT:-./data/storage}:/storage:rw
     depends_on:
       db:
         condition: service_healthy
