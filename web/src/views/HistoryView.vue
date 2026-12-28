@@ -1,29 +1,42 @@
 <script setup>
+import { access } from '../stores/access.js'
+import BenefitHint from '../components/BenefitHint.vue'
 import {groupHistory,recordTitle} from '../utils/records.js'
 import {duration,percent} from '../utils/domain.js'
 import { attemptPath } from '../utils/navigation.js'
-import { computed,ref,onMounted } from 'vue'
+import { ref,onMounted,watch,computed } from 'vue'
 import { api } from '../api/client.js'
-import { levels,modes,dateText,isExam } from '../utils/domain.js'
+import { levels,modes,dateText } from '../utils/domain.js'
 import { learningReturn } from '../utils/learning.js'
 import { practiceLink } from '../utils/practice.js'
 import PageState from '../components/PageState.vue'
-const names=ref({})
-const rows=ref([]),loading=ref(true),error=ref(''),level=ref(''),mode=ref(''),status=ref('')
-const filtered=computed(()=>rows.value.filter(r=>(!level.value||r.level===level.value)&&(!mode.value||r.mode===mode.value)&&(!status.value||r.status===status.value)))
-async function load(){loading.value=true;error.value='';try{rows.value=await api.history()
-  for(const l of new Set(rows.value.filter(r=>r.practice_filter?.type_code).map(r=>r.level))){
-    if(!names.value[l]) api.types(l).then(types=>{ names.value[l]=Object.fromEntries(types.map(t=>[t.code,t.name_zh])) }).catch(()=>{})
-  }}catch(e){error.value=e.message}finally{loading.value=false}}
-onMounted(load)
+import {useCursorList} from '../composables/useCursorList.js'
+import {useListMemory} from '../composables/useListMemory.js'
+import LoadMore from '../components/LoadMore.vue'
+
+const level=ref(''),mode=ref(''),status=ref('')
+const list=useCursorList((cursor,signal)=>api.history({level:level.value,mode:mode.value,status:status.value,cursor},signal))
+const groups=computed(()=>groupHistory(list.items))
+let depth=1
+const pages=computed({get:()=>list.pages,set:n=>{depth=n}})
+const restore=useListMemory({level,mode,status,pages},['attempt','result','training','learning-item','learning-unit'])
+async function load(){
+  list.reset()
+  await list.next()
+}
+watch([level,mode,status],load)
+onMounted(async()=>{
+  await list.fill(Math.max(1,depth))
+  restore()
+})
 </script>
-<template><div class="page-heading"><p class="eyebrow">STUDY HISTORY</p><h1>学习记录</h1><p>按等级、模式和状态筛选练习与考试，或继续未完成的作答。</p></div><div class="panel filter-bar"><label>等级<select v-model="level"><option value="">全部</option><option v-for="l in levels" :key="l">{{l}}</option></select></label><label>模式<select v-model="mode"><option value="">全部</option><option v-for="(name,code) in modes" :key="code" :value="code">{{name}}</option></select></label><label>状态<select v-model="status"><option value="">全部</option><option value="active">未交卷</option><option value="submitted">已交卷</option></select></label><button class="secondary" @click="load">刷新</button></div><PageState :loading="loading" :error="error" :empty="!filtered.length" empty-text="没有匹配记录，可调整筛选条件。" @retry="load">
-  <section v-for="[label,group] in groupHistory(filtered)" :key="label">
+<template><div class="page-heading"><p class="eyebrow">STUDY HISTORY</p><h1>学习记录</h1><p>按等级、模式和状态筛选练习与考试，或继续未完成的作答。</p></div><BenefitHint v-if="access.history_days" kind="history"/><div class="panel filter-bar"><label>等级<select v-model="level"><option value="">全部</option><option v-for="l in levels" :key="l">{{l}}</option></select></label><label>模式<select v-model="mode"><option value="">全部</option><option v-for="(name,code) in modes" :key="code" :value="code">{{name}}</option></select></label><label>状态<select v-model="status"><option value="">全部</option><option value="active">未交卷</option><option value="submitted">已交卷</option></select></label><button class="secondary" @click="load">刷新</button></div><PageState :loading="!list.pages && list.loading" :error="list.pages?'':list.error" :empty="!list.items.length" empty-text="没有匹配记录，可调整筛选条件。" @retry="load">
+  <section v-for="[label,group] in groups" :key="label">
     <h2>{{label}}</h2>
     <div class="panel">
       <article class="list-row" v-for="row in group" :key="row.id">
         <div class="name">
-          <strong>{{recordTitle(row,names[row.level])}}</strong>
+          <strong>{{recordTitle(row,{[row.practice_filter?.type_code]:row.type_name})}}{{row.without_listening?' · 不含听力':''}}</strong>
           <small>{{dateText(row.started_at)}}<span v-if="row.submitted_at"> 至 {{dateText(row.submitted_at)}}</span></small>
           <RouterLink v-if="learningReturn(row)" :to="learningReturn(row)">查看学习内容</RouterLink>
         </div>
@@ -37,6 +50,7 @@ onMounted(load)
       </article>
     </div>
   </section>
+  <LoadMore :list="list" auto/>
 </PageState>
 <p class="muted">考试阶段之间的休息不计时。普通练习按开始至交卷或查询时的经过时间展示。</p>
 </template>

@@ -11,6 +11,7 @@ const register = route.name === 'register', reset = route.name === 'reset'
 const login = !register && !reset
 const name = ref(''), password = ref(''), level = ref(auth.level), email = ref(''), code = ref('')
 const busy = ref(false), error = ref(auth.state.error), info = ref(''), config = ref(null)
+const challenge=ref('')
 const picture = ref(null)
 const needsCode = computed(() => reset || (register && config.value?.register_email_verify))
 onMounted(async () => {
@@ -37,8 +38,11 @@ async function submit() {
       await auth.register({ login_name: name.value.trim(), password: password.value, email: email.value,
         target_level: level.value, ...(needsCode.value ? { email_code: code.value } : picture.value.proof()) })
     } else {
-      await auth.login({ identifier: name.value.trim(), password: password.value, ...picture.value.proof() })
+      if(challenge.value)await auth.complete(challenge.value,code.value)
+      else challenge.value=await auth.login({ identifier: name.value.trim(), password: password.value, ...picture.value.proof() })
     }
+    if(!auth.state.user)return
+    if(auth.state.user.role==='admin')return await router.replace('/admin')
     const next = route.query.next
     await router.replace(typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : '/')
   } catch (e) {
@@ -53,6 +57,11 @@ async function submit() {
     <h1>{{ register ? '创建账号' : reset ? '找回密码' : '欢迎回来' }}</h1>
     <p v-if="info" role="status">{{ info }}</p>
     <p v-else-if="reset && config && !config.register_email_verify" class="muted">暂未开启邮件找回密码。</p>
+    <template v-else-if="challenge">
+    <p>验证码已发送到管理员邮箱，5 分钟内有效。</p>
+    <label>邮箱验证码<input v-model.trim="code" required inputmode="numeric" maxlength="6" autocomplete="one-time-code"/></label>
+    <button class="primary" :disabled="busy">验证并登录</button>
+    <button type="button" class="text-button" @click="challenge=code=error=''">返回密码登录并重新发送</button></template>
     <template v-else-if="config || login">
       <label v-if="!reset">{{ login ? '用户名或邮箱' : '用户名' }}<input v-model="name" required :maxlength="login ? 254 : 80" autocomplete="username" :placeholder="login ? '请输入用户名或邮箱' : '用户名不能包含 @'"></label>
       <label v-if="!login">{{ reset ? '已验证的邮箱' : '邮箱' }}<input v-model.trim="email" type="email" required maxlength="254" autocomplete="email" placeholder="如 123456@qq.com"></label>

@@ -1,6 +1,11 @@
 <script setup>
 defineProps({name:String})
 const paths={
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.35',
+  update:'m10 3 2.1 6.9L19 12l-6.9 2.1L10 21l-2.1-6.9L1 12l6.9-2.1ZM19 2v5m-2.5-2.5h5M20 17v4m-2-2h4',
+  important:'M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v5m0 3v.2',
+  maintenance:'M21 7a6 6 0 0 1-8 7L6 21a2.8 2.8 0 0 1-4-4l7-7a6 6 0 0 1 8-7l-4 4 4 4Z',
+  arrow:'M4 12h16m-6-6 6 6-6 6',
   contact:"M3 5h18v14H3z M3 6l9 7 9-7",
   support:"M12 21 3.5 12.5C-2 6.8 5.7-.5 12 6.1 18.3-.5 26 6.8 20.5 12.5Z",
   copy:"M9 9h11v12H9z M15 6V3H4v12h2",

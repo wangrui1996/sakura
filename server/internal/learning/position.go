@@ -7,14 +7,22 @@ func positions(r p.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.List(`select u.id unit_id,u.skill,u.title,u.level,x.viewed_at,
+	return r.List(positionSQL+" order by x.viewed_at desc", r.User.ID, level)
+}
+
+func LatestPositions(r p.Request) (any, error) {
+	return r.List(`select * from (select distinct on (skill) * from (`+positionSQL+`) items
+ order by skill,viewed_at desc,unit_id desc) latest order by viewed_at desc`, r.User.ID, r.User.Level)
+}
+
+const positionSQL = `select u.id unit_id,u.skill,u.title,u.level,x.viewed_at,
  coalesce(v.id,g.id) item_id,coalesce(v.word,g.pattern) label
  from learning_positions x join learning_units u on u.id=x.unit_id
  left join vocabulary_items v on v.id=x.vocabulary_id and v.unit_id=u.id
  left join grammar_points g on g.id=x.grammar_id and g.unit_id=u.id
  where x.user_id=$1 and u.level=$2 and coalesce(v.id,g.id) is not null
- order by x.viewed_at desc`, r.User.ID, level)
-}
+`
+
 func remember(r p.Request) (any, error) {
 	var b struct {
 		Skill string `json:"skill"`

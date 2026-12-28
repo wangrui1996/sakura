@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import NavIcon from './NavIcon.vue'
-const props = defineProps({ email: { type: String, required: true } })
+const props = defineProps({text:String, email: { type: String, required: true } })
 const link = ref(null), status = ref('')
 async function copy() {
   try {
@@ -18,7 +18,7 @@ async function copy() {
 }
 </script>
 <template>
-  <p>遇到题目错误、网站故障，或有改进建议，欢迎给我们发邮件。</p>
+  <p v-if="text" class="pre">{{text}}</p><p v-else>遇到题目错误、网站故障，或有改进建议，欢迎给我们发邮件。</p>
   <div class="mailbox">
     <a ref="link" :href="'mailto:' + encodeURIComponent(email).replace('%40','@')">{{ email }}</a>
     <button type="button" class="text-button" @click="copy"><NavIcon name="copy"/>复制</button>

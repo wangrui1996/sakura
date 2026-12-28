@@ -1,12 +1,8 @@
 import {ref,computed,provide,onBeforeUnmount,watch,nextTick} from 'vue'
-import {api} from '../api/client.js'
-import {createAudioCache} from '../utils/mediaCache.js'
 
 export function usePracticeAudio(paper,round,more){
   const player=ref(null), dock=ref(null), dockHeight=ref(0), active=ref([]), follow=ref(true)
   const audioItems=computed(()=>paper.value.rows.filter(row=>row.audio_clips.length))
-  const cache=createAudioCache(api.media)
-  provide('attemptAudioCache',cache)
   provide('paperNumbers',computed(()=>paper.value.numbers))
   const observer=new ResizeObserver(entries=>{dockHeight.value=entries[0].target.offsetHeight})
   watch(dock,el=>{observer.disconnect();dockHeight.value=0;if(el)observer.observe(el)},{flush:'post'})
@@ -31,7 +27,6 @@ export function usePracticeAudio(paper,round,more){
   onBeforeUnmount(()=>{
     for(const event of ['wheel','touchmove'])window.removeEventListener(event,manual)
     observer.disconnect()
-    cache.dispose()
-  })
+    })
   return {player,dock,dockHeight,active,follow,audioItems,position,locate,manual}
 }

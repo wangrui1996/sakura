@@ -11,7 +11,7 @@ export function createGuestAttempt({ level, mode, questions, paper, filter, sour
   })) : []
   if (exam && (!sections.length || source.some(q => !sections.some(s => s.id === q.section_id)))) throw new Error('试卷分段数据不完整')
   return {
-    ...(exam ? { paper_id: paper.id, paper_title: paper.title, exam_year: paper.exam_year, exam_month: paper.exam_month, started_at: new Date(now).toISOString() } : {}),
+    ...(exam ? { without_listening: !!paper.without_listening, paper_id: paper.id, paper_title: paper.title, exam_year: paper.exam_year, exam_month: paper.exam_month, started_at: new Date(now).toISOString() } : {}),
     level: exam ? paper.level : level, mode, ...(filter ? { practice_filter: filter } : {}), ...(mode === 'unit_practice' ? { unit_id: origin?.unit_id, paper_id: source[0].paper_id } : mode === 'example_practice' ? { vocabulary_id: origin?.vocabulary_id, grammar_id: origin?.grammar_id } : {}), status: 'active', sections,
     items: source.map((q, i) => ({
       ...q, id: exam ? q.paper_item_id : q.id, question_id: q.question_id ?? q.id,

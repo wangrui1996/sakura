@@ -1,10 +1,12 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch, inject } from 'vue'
+import {access} from '../stores/access.js'
+import BenefitHint from '../components/BenefitHint.vue'
+
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api/client.js'
 import { clipBounds, duration } from '../utils/domain.js'
 
 const props = defineProps({ media: { type: Object, required: true }, exam: Boolean, disabled: Boolean })
-const audioCache = inject('attemptAudioCache', null)
 const url = ref(''), text = ref(''), error = ref(''), loading = ref(false)
 const audio = ref(null), playing = ref(false), current = ref(0), length = ref(0)
 const bounds = computed(() => clipBounds(props.media, length.value || Infinity))
@@ -26,8 +28,7 @@ async function loadBlob() {
   controller = new AbortController()
   try {
     const { role, asset_id } = props.media
-    const blob = await (role === 'audio' && audioCache
-      ? audioCache.get(asset_id) : api.media(asset_id, controller.signal))
+    const blob = await api.media(asset_id, controller.signal)
     if (disposed) return
     if (role === 'subtitle') {
       const value = await blob.text()
@@ -45,6 +46,7 @@ async function loadBlob() {
 }
 
 function prepareAudio() {
+  if (!access.audio) return
   if (disposed || props.media.role !== 'audio' || props.disabled || loading.value || url.value) return
   error.value = ''
   // Let the browser seek via HTTP Range. Never put the token in the URL.
@@ -53,13 +55,10 @@ function prepareAudio() {
 
 function audioError(event) {
   if (disposed || event.target !== audio.value) return
-  const fallback = !objectUrl && !length.value && api.hasToken()
   releaseUrl()
   playing.value = false
   length.value = current.value = 0
-  // Native audio cannot attach a Bearer header to protected requests.
-  if (fallback && !props.disabled) loadBlob()
-  else error.value = '音频加载失败，请检查网络、访问权限或音频格式。'
+  error.value = '音频加载失败，请检查网络、访问权限或音频格式。'
 }
 
 function metadata() {
@@ -146,7 +145,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="mediaBlock" class="media-block">
-    <template v-if="media.role === 'audio'">
+    <BenefitHint v-if="media.role === 'audio' && !access.audio"/>
+    <template v-else-if="media.role === 'audio'">
       <div class="audio-head">
         <span class="tile-icon small">♫</span>
         <div>

@@ -47,7 +47,7 @@ onMounted(async()=>{
       <nav aria-label="主要功能">
         <section v-for="section in sections" :key="section.label" :aria-label="section.label || '首页'">
           <h2 v-if="section.label && !compact">{{section.label}}</h2>
-          <template v-for="entry in section.entries" :key="entry.to">
+          <template v-for="entry in section.entries"  :key="entry.to">
             <div class="row" :class="{active:active===entry.to}">
               <button v-if="entry.icon==='target'" class="training-toggle" :aria-label="entry.name" :title="compact?entry.name:null"
                 :aria-expanded="expanded" aria-controls="skills" @click="toggleTraining">
@@ -58,7 +58,7 @@ onMounted(async()=>{
               </RouterLink>
             </div>
             <div v-if="entry.icon==='target'" v-show="expanded" id="skills" :style="compact?{top:flyTop+'px'}:null">
-              <RouterLink v-for="link in trainingLinks" :key="link.skill" :to="link.to"
+              <RouterLink v-for="link in trainingLinks"  :key="link.skill" :to="link.to"
                 :aria-current-value="route.query.skill===link.skill?'page':'false'"
                 :class="{chosen:route.name==='training' && route.query.skill===link.skill}"
                 @click="compact && (expanded=false);emit('close')">{{link.name}}</RouterLink>
@@ -85,8 +85,8 @@ onMounted(async()=>{
     </div>
   </component>
   <SiteDialog v-if="current" :key="current.key" :entry="current" @close="selected=''">
-    <ContactPanel v-if="current.email" :email="current.email"/>
-    <SupportPanel v-else :codes="current.codes" @missing="refresh"/>
+    <ContactPanel v-if="current.email" :text="current.text" :email="current.email"/>
+    <SupportPanel v-else :text="current.text" :codes="current.codes" @missing="refresh"/>
   </SiteDialog>
 </template>
 <style scoped>

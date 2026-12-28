@@ -3,6 +3,7 @@ package attempt
 import (
 	"database/sql"
 	_ "embed"
+	"sakura/server/internal/permission"
 	p "sakura/server/internal/platform"
 	"strings"
 )
@@ -27,11 +28,24 @@ func detail(r p.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	grant, e := permission.For(r)
+	if e != nil {
+		return nil, e
+	}
 	var result any
 	e = r.Tx(func(tx *sql.Tx) error {
 		mode, status, e := locked(r, tx, id)
 		if e != nil {
 			return e
+		}
+		if status == "submitted" && grant.HistoryDays > 0 {
+			var expired bool
+			if e = tx.QueryRowContext(r.Context(), "select submitted_at<now()-$2::int*interval '24 hours' from attempts where id=$1", id, grant.HistoryDays).Scan(&expired); e != nil {
+				return e
+			}
+			if expired {
+				return p.Failure{Status: 403, Msg: "该记录已超出可查看的历史范围"}
+			}
 		}
 		if r.Pattern == "GET /api/v1/attempts/{id}/result" && status != "submitted" {
 			return p.Conflict("请先交卷")

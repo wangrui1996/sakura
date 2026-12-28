@@ -1,4 +1,6 @@
 <script setup>
+import {access} from '../stores/access.js'
+
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api/client.js'
 import { duration } from '../utils/domain.js'
@@ -7,7 +9,6 @@ import { buildTracks, timeline, locate } from '../utils/examAudio.js'
 const props = defineProps({ items:Array, following:Boolean, practice:Boolean })
 const emit = defineEmits(['position','locate','running'])
 const numbers = inject('paperNumbers')
-const cache = inject('attemptAudioCache', null)
 // 作答记录的题序固定，轮询时不要重建播放器或重设 currentTime。
 const fixedTracks = props.practice ? null : buildTracks(props.items)
 const tracks = computed(()=>fixedTracks || buildTracks(props.items,true))
@@ -36,22 +37,17 @@ const percent = computed(()=>plan.value.total ? Math.min(100,100*elapsed.value/p
 const status = computed(()=>finished.value?'已结束':error.value?'播放中断':!ready.value||waiting.value?'加载中…':
   playing.value?'正在播放':started.value?'已暂停':'准备播放')
 const stamp = t=>Number.isFinite(t)?duration(Math.floor(t)*1000):'--:--'
-let disposed=false, wanted=false, blobURL='', serial=0, timer, resumeAt=0, fallback=false
-function clearBlob(){
-  if(blobURL)URL.revokeObjectURL(blobURL)
-  blobURL=''
-}
+let disposed=false, wanted=false, serial=0, timer, resumeAt=0
 function loadTrack(i, at=0){
   serial++
   pending.value=false
   playing.value=false
-  clearBlob()
   ready.value=false
-  fallback=false
   waiting.value=false
   error.value=''
   index.value=i
   time.value=resumeAt=at
+  if(!access.audio)return fail("当前账号没有音频播放权限")
   audio.value.src=api.mediaUrl(tracks.value[i].asset)
   audio.value.load()
 }
@@ -62,23 +58,9 @@ function fail(msg){
   error.value=msg
   audio.value?.pause()
 }
-async function unavailable(){
+function unavailable(){
   if(disposed)return
-  if(!fallback && cache && api.hasToken()){
-    const token=serial
-    fallback=true
-    ready.value=false
-    resumeAt=time.value
-    try{
-      const blob=await cache.get(tracks.value[index.value].asset)
-      if(disposed || token!==serial)return
-      blobURL=URL.createObjectURL(blob)
-      audio.value.src=blobURL
-      audio.value.load()
-      return
-    }catch{if(disposed || token!==serial)return}
-  }
-  fail('音频加载失败，请检查网络后点击播放重试。')
+  fail('音频加载失败，请检查登录状态、播放权限或网络后重试。')
 }
 function metadata(){
   const a=audio.value
@@ -178,7 +160,6 @@ onBeforeUnmount(()=>{
   audio.value.pause()
   audio.value.removeAttribute('src')
   audio.value.load()
-  clearBlob()
 })
 // 专项可以定位到任意已加载片段。追加分页时保留原播放器和当前进度。
 function selectItem(id){

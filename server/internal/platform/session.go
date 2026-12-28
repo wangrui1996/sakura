@@ -1,0 +1,88 @@
+package platform
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const SessionCookie = "sakura_session"
+const SessionPath = "/api/v1/"
+
+type Session struct {
+	value   string
+	Hash    []byte
+	Seconds int
+}
+
+func sessionHash(value string) []byte {
+	sum := sha256.Sum256([]byte(value))
+	if strings.HasPrefix(value, "adm_") {
+		return AdminHash(sum[:])
+	}
+	return sum[:]
+}
+
+func NewSession(admin bool) Session {
+	value := "usr_" + rand.Text()
+	ttl := 30 * 24 * time.Hour
+	if admin {
+		value = "adm_" + value
+		ttl = 12 * time.Hour
+	}
+	return Session{value, sessionHash(value), int(ttl.Seconds())}
+}
+
+// The browser supplies Origin on POST even when TLS terminates at the outer proxy.
+func (r Request) setSession(value string, seconds int) {
+	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" || strings.HasPrefix(r.Header.Get("Origin"), "https://")
+	http.SetCookie(r.writer, &http.Cookie{Name: SessionCookie, Value: value, Path: SessionPath, MaxAge: seconds, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
+}
+
+func (r Request) StartSession(s Session) { r.setSession(s.value, s.Seconds) }
+func (r Request) ClearSession()          { r.setSession("", -1) }
+
+// Cookie routes require a non-simple header on every mutation, including login.
+// No cross-origin preflight is allowed. Machine imports use independent authorization.
+func checkBrowser(r *http.Request) error {
+	if r.Method == "GET" || r.Method == "HEAD" {
+		return nil
+	}
+	site := r.Header.Get("Sec-Fetch-Site")
+	if r.Header.Get("X-Sakura-Request") != "1" || (site != "" && site != "same-origin") {
+		return Failure{http.StatusForbidden, "请从本站发起请求"}
+	}
+	return nil
+}
+
+func (r *Request) identify(private bool) error {
+	if err := checkBrowser(r.Request); err != nil {
+		return err
+	}
+	c, e := r.Cookie(SessionCookie)
+	if e == nil && c.Value != "" {
+		r.SessionHash = sessionHash(c.Value)
+		if strings.HasPrefix(c.Value, "adm_") {
+			var ok bool
+			if e = r.DB.QueryRowContext(r.Context(), "select exists(select from admin_sessions where token_hash=$1 and expires_at>now())", r.SessionHash).Scan(&ok); e != nil {
+				return e
+			}
+			if ok {
+				if private {
+					return Failure{403, "请使用学习账号"}
+				}
+				r.User = User{Name: "admin", Role: "admin"}
+			}
+		} else if strings.HasPrefix(c.Value, "usr_") {
+			if e = r.loadUser(r.SessionHash); e != nil {
+				return e
+			}
+		}
+	}
+	if private && r.User.ID == 0 {
+		return Failure{401, "请先登录"}
+	}
+	return nil
+}

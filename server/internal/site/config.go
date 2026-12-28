@@ -1,110 +1,43 @@
 package site
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
-	"io/fs"
-	"log"
 	"net/mail"
-	"os"
-	"path"
-	"path/filepath"
-	"strings"
-	"sync"
+	p "sakura/server/internal/platform"
 )
 
-type settings struct {
-	email  string
-	images map[string]*asset
+type config struct {
+	Contact, Support                bool
+	Email, ContactText, SupportText string
+	Images                          []string
 }
 
-// Each published snapshot is immutable except for per-image validation caches.
-type settingsCache struct {
-	mu      sync.Mutex
-	raw     []byte
-	current settings
+func read(r p.Request) (config, error) {
+	var c config
+	var data []byte
+	e := r.DB.QueryRowContext(r.Context(), "select site||jsonb_build_object('Images',array(select provider from site_images)) from console_settings").Scan(&data)
+	if e == nil {
+		e = json.Unmarshal(data, &c)
+	}
+	return c, e
 }
-
-func (c *settingsCache) load(root *os.Root) settings {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	raw := readFile(root, "config.json", 64<<10)
-	if !bytes.Equal(c.raw, raw) {
-		c.raw = raw
-		c.current = parse(raw)
-	}
-	return c.current
-}
-
-func parse(raw []byte) settings {
-	var doc struct {
-		Contact struct {
-			Email string `json:"email"`
-		} `json:"contact"`
-		Support []struct {
-			Type  string `json:"type"`
-			Image string `json:"image"`
-		} `json:"support"`
-	}
-	if raw == nil {
-		return settings{}
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		log.Printf("site: invalid config.json: %v", err)
-		return settings{}
-	}
-	s := settings{images: make(map[string]*asset)}
-	if v := strings.TrimSpace(doc.Contact.Email); v != "" {
-		if a, err := mail.ParseAddress(v); err == nil && a.Address == v && !strings.ContainsAny(v, "\r\n\t ") {
-			s.email = v
-		} else {
-			log.Print("site: invalid contact.email")
+func save(section string) p.Handler {
+	return func(r p.Request) (any, error) {
+		var c config
+		if e := r.Decode(&c); e != nil {
+			return nil, e
 		}
-	}
-	for _, item := range doc.Support {
-		if item.Type != "wechat" && item.Type != "alipay" {
-			continue
+		if section == "contact" && (c.Contact || c.Email != "") {
+			if a, e := mail.ParseAddress(c.Email); e != nil || a.Address != c.Email {
+				return nil, p.Bad("请输入有效联系邮箱")
+			}
 		}
-		ext := strings.ToLower(path.Ext(item.Image))
-		format := map[string]string{".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp"}[ext]
-		if format != "" && s.images[item.Type] == nil {
-			s.images[item.Type] = &asset{file: item.Image, ext: ext, format: format}
+		patch := map[string]any{"Support": c.Support, "SupportText": c.SupportText}
+		if section == "contact" {
+			patch = map[string]any{"Contact": c.Contact, "Email": c.Email, "ContactText": c.ContactText}
 		}
+		data, _ := json.Marshal(patch)
+		_, e := r.DB.ExecContext(r.Context(), "update console_settings set site=site||$1::jsonb", data)
+		return true, e
 	}
-	return s
-}
-
-// Reject links and non-regular files. Root also confines opens during renames.
-func readFile(root *os.Root, name string, limit int64) []byte {
-	if !fs.ValidPath(name) || strings.ContainsAny(name, "\\:") {
-		return nil
-	}
-	local, err := filepath.Localize(name)
-	if err != nil {
-		return nil
-	}
-	for part := local; part != "."; part = filepath.Dir(part) {
-		info, err := root.Lstat(part)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if part == local && (!info.Mode().IsRegular() || info.Size() > limit) {
-			return nil
-		}
-	}
-	f, err := root.Open(local)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-		return nil
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(data)) != info.Size() {
-		return nil
-	}
-	return data
 }

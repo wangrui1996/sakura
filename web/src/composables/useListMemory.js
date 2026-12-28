@@ -2,16 +2,16 @@ import { onMounted, nextTick } from 'vue'
 import { useRoute,onBeforeRouteLeave } from 'vue-router'
 import { auth } from '../stores/auth.js'
 
-// 仅从知识点详情返回时恢复，不污染主动从导航进入的页面。
+// 只记录筛选条件、页数和滚动位置，返回时重新读取数据。
 const saved=new Map()
-export function useListMemory(fields){
+export function useListMemory(fields,destinations=['learning-item']){
   const route=useRoute()
   const key=[auth.state.user?.id||'guest',auth.level,route.fullPath].join(':')
   const state=saved.get(key)
   saved.delete(key)
   if(state)for(const [k,v] of Object.entries(fields))v.value=state.values[k]
   onBeforeRouteLeave(to=>{
-    if(to.name!=='learning-item')return
+    if(!destinations.includes(to.name))return
     const values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]))
     saved.set(key,{values,y:scrollY,id:Number(to.params.id),skill:to.params.skill})
     if(saved.size>12)saved.delete(saved.keys().next().value)

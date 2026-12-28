@@ -16,6 +16,8 @@ import (
 )
 
 type User struct {
+	Role     string `json:"role"`
+	Member   bool   `json:"is_member"`
 	Email    string `json:"email"`
 	Verified bool   `json:"email_verified"`
 	ID       int64  `json:"id"`
@@ -24,8 +26,10 @@ type User struct {
 }
 type Request struct {
 	*http.Request
-	DB   *sql.DB
-	User User
+	DB          *sql.DB
+	User        User
+	writer      http.ResponseWriter
+	SessionHash []byte
 }
 type Handler func(Request) (any, error)
 type API struct {
@@ -40,7 +44,7 @@ type Failure struct {
 func (e Failure) Error() string { return e.Msg }
 func Bad(msg string) error      { return Failure{400, msg} }
 func Conflict(msg string) error { return Failure{409, msg} }
-func TokenHash(r *http.Request) []byte {
+func ImportTokenHash(r *http.Request) []byte {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" {
 		return nil
@@ -53,17 +57,20 @@ func (a API) Route(pattern string, private bool, h Handler) {
 }
 
 func (a API) RouteLimit(pattern string, private bool, limit int64, h Handler) {
+	a.Authorized(pattern, limit, func(r *Request) error { return r.identify(private) }, h)
+}
+
+// Authorized shares body limits, request decoding and error handling between
+// independent authentication schemes. The handler only sees authorized requests.
+func (a API) Authorized(pattern string, limit int64, check func(*Request) error, h Handler) {
+
 	a.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		req := Request{Request: r, DB: a.DB}
+		req := Request{Request: r, DB: a.DB, writer: w}
 		var err error
 		var out any
-		if private {
-			err = a.DB.QueryRowContext(r.Context(), `select u.id,u.login_name,u.target_level,u.email,u.email_verified from users u join user_sessions s on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now()`, TokenHash(r)).Scan(&req.User.ID, &req.User.Name, &req.User.Level, &req.User.Email, &req.User.Verified)
-			if errors.Is(err, sql.ErrNoRows) {
-				err = Failure{401, "请先登录"}
-			}
-		}
+		err = check(&req)
+
 		if err == nil {
 			out, err = h(req)
 		}
@@ -115,7 +122,7 @@ func (r Request) ID(key string) (int64, error) {
 func Level(s string) bool { return len(s) == 2 && s[0] == 'N' && s[1] >= '1' && s[1] <= '5' }
 
 // CatalogLevel 公共题库优先使用显式等级；未指定时使用有效登录账号的目标等级，游客默认 N3。
-// 公共接口不强制登录；无效或过期 Token 不影响公开资源的读取。
+// 公共接口不强制登录；无效或过期会话 不影响公开资源的读取。
 func (r Request) CatalogLevel() (string, error) {
 	if level := r.URL.Query().Get("level"); level != "" {
 		if !Level(level) {
@@ -123,16 +130,8 @@ func (r Request) CatalogLevel() (string, error) {
 		}
 		return level, nil
 	}
-	if hash := TokenHash(r.Request); hash != nil {
-		var level string
-		err := r.DB.QueryRowContext(r.Context(), `select u.target_level,u.email,u.email_verified from users u
-            join user_sessions s on s.user_id=u.id where s.token_hash=$1 and s.expires_at>now()`, hash).Scan(&level)
-		if err == nil {
-			return level, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return "", err
-		}
+	if r.User.Level != "" {
+		return r.User.Level, nil
 	}
 	return "N3", nil
 }
@@ -160,3 +159,19 @@ func (r Request) Tx(fn func(*sql.Tx) error) error {
 	}
 	return tx.Commit()
 }
+
+func (r *Request) loadUser(hash []byte) error {
+	u := &r.User
+	e := r.DB.QueryRowContext(r.Context(), `select u.id,u.login_name,u.target_level,u.email,u.email_verified,coalesce(u.membership_expires_at>now(),false) from users u join user_sessions s on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now()`, hash).Scan(&u.ID, &u.Name, &u.Level, &u.Email, &u.Verified, &u.Member)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	u.Role = "user"
+	_, e = r.DB.ExecContext(r.Context(), `update users set last_active_at=now() where id=$1 and (last_active_at is null or last_active_at<now()-interval '60 seconds')`, u.ID)
+	return e
+}
+
+func (a API) Identify(r *Request) error { return r.identify(false) }

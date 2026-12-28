@@ -1,29 +1,54 @@
 package review
 
 import (
+	"sakura/server/internal/permission"
 	p "sakura/server/internal/platform"
+	"slices"
 	"strconv"
 )
 
 func history(r p.Request) (any, error) {
-	return r.List(`select a.id,a.level,a.mode,a.status,a.started_at,a.submitted_at,a.paper_id,a.unit_id,a.vocabulary_id,a.grammar_id,a.practice_filter,
+	grant, e := permission.For(r)
+	if e != nil {
+		return nil, e
+	}
+	v := r.URL.Query()
+	level, mode, status := v.Get("level"), v.Get("mode"), v.Get("status")
+	if level != "" && !p.Level(level) ||
+		!slices.Contains([]string{"", "specialized", "mistakes", "favorites", "mock_exam", "past_exam", "unit_practice", "example_practice"}, mode) ||
+		!slices.Contains([]string{"", "active", "submitted"}, status) {
+		return nil, p.Bad("记录筛选条件无效")
+	}
+	w, e := p.ReadWindow(r, "history", 20)
+	if e != nil {
+		return nil, e
+	}
+	return w.Fetch(r, p.PageQuery{
+		Select: "a.*", From: "from attempts a where " + visibleHistory + ` and ($3='' or a.level=$3) and ($4='' or a.mode=$4) and ($5='' or a.status=$5)`,
+		Args: []any{r.User.ID, grant.HistoryDays, level, mode, status}, Keys: []p.Key{p.Number("a.id")},
+		Enrich: func(base, orderBy string) string {
+			return historyColumns + ",a.page_key,t.name_zh type_name from (" + base + ") a " + historyJoins + " left join question_types t on t.code=a.practice_filter->>'type_code'" + orderBy
+		},
+	})
+}
+
+const historyColumns = `select a.id,a.without_listening,a.level,a.mode,a.status,a.started_at,a.submitted_at,a.paper_id,a.unit_id,a.vocabulary_id,a.grammar_id,a.practice_filter,
  coalesce(p.title,u.title,v.word,g.pattern) title,p.exam_year,p.exam_month,
  c.total,c.answered,case when a.status='submitted' then c.correct end as correct,
  case when a.mode in ('past_exam','mock_exam') then
    coalesce((select sum(extract(epoch from coalesce(s.submitted_at,now())-s.started_at)) from attempt_sections s where s.attempt_id=a.id),0)
  else extract(epoch from coalesce(a.submitted_at,now())-a.started_at) end as elapsed_seconds
- from attempts a
- left join papers p on p.id=a.paper_id left join learning_units u on u.id=a.unit_id
+`
+const historyJoins = ` left join papers p on p.id=a.paper_id left join learning_units u on u.id=a.unit_id
  left join vocabulary_items v on v.id=a.vocabulary_id left join grammar_points g on g.id=a.grammar_id
  cross join lateral (select count(*) total,count(i.selected_option_id) answered,
- count(*) filter(where i.result='correct') correct,count(i.result) graded from attempt_items i where i.attempt_id=a.id) c
- where a.user_id=$1 and (not coalesce(a.practice_filter ? 'scope',false) or c.graded>0)
- order by a.id desc`, r.User.ID)
-}
+ count(*) filter(where i.result='correct') correct from attempt_items i where i.attempt_id=a.id) c`
+const visibleHistory = ` a.user_id=$1 and (a.status='active' or $2::int=0 or a.submitted_at>=now()-$2::int*interval '24 hours') and (not coalesce(a.practice_filter ? 'scope',false) or exists(select from attempt_items x where x.attempt_id=a.id and x.result is not null))`
 
 // 与累计统计共用结算范围，避免计入未批改的考试及重复试答。
+const settled = `a.user_id=$1 and a.level=$2 and (a.status='submitted' or (a.practice_filter ? 'scope' and i.result is not null))`
 const scored = ` from attempts a join attempt_items i on i.attempt_id=a.id join questions q on q.id=i.question_id join question_types t on t.code=q.type_code
- where a.user_id=$1 and a.level=$2 and (a.status='submitted' or (a.practice_filter ? 'scope' and i.result is not null)) and ($3='' or a.mode=$3) and ($4='' or t.skill=$4) and ($5='' or t.code=$5) `
+ where ` + settled + ` and ($3='' or a.mode=$3) and ($4='' or t.skill=$4) and ($5='' or t.code=$5) `
 
 func daily(r p.Request) (any, error) {
 	level, err := r.CatalogLevel()

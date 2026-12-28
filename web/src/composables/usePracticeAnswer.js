@@ -1,3 +1,4 @@
+import {useFavorite} from './useFavorite.js'
 import { api } from '../api/client.js'
 
 // 保留首次作答快照，重做只更新当前展示和独立的重做记录。
@@ -26,13 +27,6 @@ export function usePracticeAnswer(personal,attemptId,summary){
     }catch(e){row.error=e.message}
     finally{row.busy=false}
   }
-  async function favorite(row){
-    if(row.favBusy)return
-    row.favBusy=true
-    row.error=''
-    try{await api.favorite(row.question_id,!row.favorite);row.favorite=!row.favorite}
-    catch(e){row.error=e.message}
-    finally{row.favBusy=false}
-  }
+  const {toggle:favorite}=useFavorite()
   return {confirm,favorite}
 }

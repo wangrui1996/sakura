@@ -1,4 +1,7 @@
 <script setup>
+import {access} from '../stores/access.js'
+import BenefitHint from '../components/BenefitHint.vue'
+
 import {usePageTail} from '../composables/usePageTail.js'
 import PracticeStream from '../components/PracticeStream.vue'
 import {ask} from '../stores/feedback.js'
@@ -38,12 +41,13 @@ async function restart(){
         :round="round" :disabled="loading||saving" :ready="ready" @end="end" @restart="restart"
         @defaults="reload(true)" @change="change"/>
     </template>
-    <div v-if="audioItems.length" class="audio-dock" ref="dock">
+    <BenefitHint v-if="audioItems.length && !access.audio"/>
+    <div v-if="audioItems.length && access.audio" class="audio-dock" ref="dock">
       <ExamAudio practice :key="round" ref="player" :items="audioItems" :following="follow"
         @position="position" @locate="locate"/>
     </div>
-    <PracticeStream :items="items" :paper="paper" :personal="personal" :loading="loading" audio
-      :active="active" :dock-height="dockHeight" @manual="manual" @listen="player.selectItem($event)"
+    <PracticeStream :items="items" :paper="paper" :personal="personal" :loading="loading" :audio="access.audio"
+      :active="active" :dock-height="dockHeight" @manual="manual" @listen="player?.selectItem($event)"
       @confirm="confirm" @favorite="favorite"/>
     <div class="bottom">
       <template v-if="error"><p class="error" role="alert">{{error}}</p><button class="secondary" @click="ready?more():init()">重试</button></template>

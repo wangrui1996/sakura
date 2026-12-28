@@ -1,4 +1,5 @@
 <script setup>
+import Notice from './components/Notice.vue'
 import FeedbackHost from './components/FeedbackHost.vue'
 import { computed, ref, provide, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -10,6 +11,8 @@ import LevelSelect from './components/LevelSelect.vue'
 const route=useRoute(), router=useRouter(), error=ref('')
 const media=window.matchMedia('(max-width:700px)')
 const mobile=ref(media.matches), inExam=ref(false), drawer=ref(false)
+const showNotice = computed(() => route.meta.notice && !inExam.value &&
+  auth.state.ready && !auth.state.error && auth.state.user?.role !== 'admin')
 const floating=computed(()=>mobile.value || inExam.value)
 const context=computed(()=>route.meta.attempt ? 'practice' : 'browsing')
 const folded=computed(()=>!floating.value && compact[context.value])
@@ -24,14 +27,13 @@ provide('examLayout',{
   toggle(){drawer.value=!drawer.value},
 })
 async function logout(){
-  try{await auth.logout()}catch(e){error.value=e.message}
-  finally{await router.replace('/')}
+  try{await auth.logout();await router.replace('/')}catch(e){error.value=e.message}
 }
 </script>
 <template>
   <FeedbackHost/>
-  <RouterView v-if="route.meta.authPage" :key="route.name"/>
-  <div v-else class="shell" :class="{folded,floating,immersive:inExam}">
+  <RouterView v-if="route.meta.authPage||route.meta.admin" :key="route.path"/>
+  <div v-else-if="route.name" class="shell" :class="{folded,floating,immersive:inExam}">
     <Sidebar v-if="!floating || drawer" :key="String(floating)" :compact="folded" :drawer="floating"
       @close="drawer=false" @toggle="setCompact(context,!folded)"/>
     <div class="workspace">
@@ -39,15 +41,19 @@ async function logout(){
         <button v-if="mobile" class="secondary" aria-label="切换菜单" @click="drawer=true"><NavIcon name="menu"/></button>
         <span class="top-label">日语能力考试学习平台</span>
         <div class="account">
-          <LevelSelect v-if="route.name!=='settings'" :disabled="route.meta.attempt" @error="error=$event"/>
-          <template v-if="auth.state.user">
-            <span class="username">{{auth.state.user.login_name}}</span>
-            <button class="text-button" @click="logout">退出</button>
+          <span v-if="auth.restoring" class="muted" role="status">正在恢复登录状态…</span>
+          <template v-else>
+            <LevelSelect v-if="route.name!=='settings'" :disabled="route.meta.attempt" @error="error=$event"/>
+            <template v-if="auth.state.user">
+              <span class="username">{{auth.state.user.login_name}}</span>
+              <button class="text-button" @click="logout">退出</button>
+            </template>
+            <template v-else><RouterLink to="/login">登录</RouterLink><RouterLink to="/register">注册</RouterLink></template>
           </template>
-          <template v-else><RouterLink to="/login">登录</RouterLink><RouterLink to="/register">注册</RouterLink></template>
         </div>
       </header>
       <main class="main">
+        <Notice v-if="showNotice"/>
         <p v-if="error" class="error" role="alert">{{error}}</p>
         <RouterView v-slot="{ Component }">
           <component v-if="route.meta.public || auth.state.user" :is="Component" :key="pageKey"/>

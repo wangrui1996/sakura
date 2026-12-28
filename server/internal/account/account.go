@@ -2,10 +2,7 @@ package account
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"golang.org/x/crypto/bcrypt"
 	p "sakura/server/internal/platform"
@@ -33,17 +30,26 @@ func Register(ctx context.Context, a p.API) error {
 		return e
 	}
 	go cleanup(ctx, a.DB)
-	a.Route("GET /api/v1/auth/config", false, func(r p.Request) (any, error) { return s.options, nil })
+	s.registerAdmin(a)
+	a.Route("GET /api/v1/auth/config", false, s.configured(func(s *service) p.Handler { return func(r p.Request) (any, error) { return s.options, nil } }))
 	a.Route("GET /api/v1/auth/captcha", false, s.image)
-	a.Route("POST /api/v1/auth/email-code", false, s.send(false))
-	a.Route("POST /api/v1/auth/reset-password", false, s.reset)
-	a.Route("POST /api/v1/me/email-code", true, s.send(true))
-	a.Route("POST /api/v1/me/verify-email", true, s.confirm)
-	a.Route("POST /api/v1/auth/register", false, s.signup)
+	a.Route("POST /api/v1/auth/email-code", false, s.configured(func(s *service) p.Handler { return s.send(false) }))
+	a.Route("POST /api/v1/auth/reset-password", false, s.configured(func(s *service) p.Handler { return s.reset }))
+	a.Route("POST /api/v1/me/email-code", true, s.configured(func(s *service) p.Handler { return s.send(true) }))
+	a.Route("POST /api/v1/me/verify-email", true, s.configured(func(s *service) p.Handler { return s.confirm }))
+	a.Route("POST /api/v1/auth/register", false, s.configured(func(s *service) p.Handler { return s.signup }))
 	a.Route("POST /api/v1/auth/login", false, s.login)
-	a.Route("GET /api/v1/me", true, func(r p.Request) (any, error) { return r.User, nil })
-	a.Route("POST /api/v1/auth/logout", true, func(r p.Request) (any, error) {
-		_, e := r.DB.ExecContext(r.Context(), "delete from user_sessions where token_hash=$1", p.TokenHash(r.Request))
+	a.Route("POST /api/v1/auth/logout", false, func(r p.Request) (any, error) {
+		var e error
+		switch r.User.Role {
+		case "admin":
+			_, e = r.DB.ExecContext(r.Context(), "delete from admin_sessions where token_hash=$1", r.SessionHash)
+		case "user":
+			_, e = r.DB.ExecContext(r.Context(), "delete from user_sessions where token_hash=$1", r.SessionHash)
+		}
+		if e == nil {
+			r.ClearSession()
+		}
 		return true, e
 	})
 	a.Route("PATCH /api/v1/me/target-level", true, func(r p.Request) (any, error) {
@@ -78,6 +84,9 @@ func (s *service) signup(r p.Request) (any, error) {
 		return nil, e
 	}
 	b.Name = strings.TrimSpace(b.Name)
+	if strings.EqualFold(b.Name, "admin") {
+		return nil, p.Bad("管理员账号为保留名称")
+	}
 	if strings.Contains(b.Name, "@") {
 		return nil, p.Bad("用户名不能包含 @，请在邮箱栏填写邮箱")
 	}
@@ -137,6 +146,9 @@ func (s *service) login(r p.Request) (any, error) {
 	if e := s.checkImage(r, b.Proof); e != nil {
 		return nil, e
 	}
+	if strings.TrimSpace(b.Identifier) == "admin" {
+		return s.adminLogin(r, b.Password)
+	}
 	field, id, e := lookup(b.Identifier)
 	if e != nil {
 		return nil, e
@@ -166,12 +178,7 @@ func (s *service) login(r p.Request) (any, error) {
 }
 
 func issueSession(r p.Request, identify func(*sql.Tx) (p.User, error)) (any, error) {
-	var raw [32]byte
-	if _, e := rand.Read(raw[:]); e != nil {
-		return nil, e
-	}
-	token := hex.EncodeToString(raw[:])
-	sum := sha256.Sum256([]byte(token))
+	session := p.NewSession(false)
 	var user p.User
 	e := r.Tx(func(tx *sql.Tx) error {
 		var err error
@@ -179,8 +186,16 @@ func issueSession(r p.Request, identify func(*sql.Tx) (p.User, error)) (any, err
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(r.Context(), "insert into user_sessions values($1,$2,now()+interval '30 days')", sum[:], user.ID)
+		user.Role = "user"
+		if err = tx.QueryRowContext(r.Context(), "update users set last_login_at=now(),last_active_at=now() where id=$1 returning coalesce(membership_expires_at>now(),false)", user.ID).Scan(&user.Member); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(r.Context(), "insert into user_sessions values($1,$2,now()+make_interval(secs=>$3))", session.Hash, user.ID, session.Seconds)
 		return err
 	})
-	return map[string]any{"token": token, "user": user}, e
+	if e != nil {
+		return nil, e
+	}
+	r.StartSession(session)
+	return map[string]any{"user": user}, nil
 }

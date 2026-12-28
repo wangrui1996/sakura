@@ -1,4 +1,6 @@
 <script setup>
+import {access} from '../stores/access.js'
+
 import { computed, inject, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { canAnswer } from '../utils/domain.js'
 import PaperHeading from './PaperHeading.vue'
@@ -9,7 +11,7 @@ import ExamAudio from './ExamAudio.vue'
 const props = defineProps({
   attempt: Object, pageSize: Number, initialId: Number, fetchPage: Function,
   busy: Boolean, saving: Set, errors: Map, types: Object, guest: Boolean,
-  favorites: Set, favBusy: Boolean,
+  favBusy: Boolean,
 })
 const emit = defineEmits(['answer', 'favorite', 'focusItem'])
 const items = computed(() => props.attempt.items)
@@ -177,7 +179,7 @@ function readAgain(index) {
     <div v-if="failure" role="alert" class="panel error load-error">{{failure}} <button @click="retry()">重试加载</button></div>
     <div class="stream" :style="{'--dock-height':dockHeight+'px'}">
       <div ref="dock" class="audio-dock" v-show="showPlayer">
-        <ExamAudio ref="player" v-if="entered && audioItems.length" :items="audioItems" :following="follow"
+        <ExamAudio ref="player" v-if="entered && audioItems.length && access.audio" :items="audioItems" :following="follow"
           @position="onPosition" @running="running=$event" @locate="locateAudio" />
       </div>
       <button v-if="first" class="secondary" :disabled="loading" @click="openPage(first-1,-1)">↑ 加载前面的题目</button>
@@ -186,7 +188,7 @@ function readAgain(index) {
           <PaperHeading v-if="!sameGroup(item,rows[i-1])" :title="numberOf(item).title" :instructions="item.instructions"/>
           <QuestionItem :item="item" :number="numberOf(item)" :selected="item.selected_option_id"
             :material-visible="!shared(item,rows[i-1])" :disabled="busy || saving.has(item.id) || !canAnswer(attempt,item)"
-            :personal="!guest" :favorite="favorites.has(item.question_id)" :fav-busy="favBusy" stream
+            :personal="!guest" :favorite="item.favorite" :fav-busy="favBusy" stream
             @choose="$emit('answer',item,$event)" @favorite="$emit('favorite',item)">
             <span v-if="currentAudio.includes(item.id)" class="signal" :class="{running}">
               <i></i><i></i><i></i>{{running?'正在播放':'已暂停'}}

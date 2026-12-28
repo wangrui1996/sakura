@@ -12,7 +12,6 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,11 +19,16 @@ import (
 	"time"
 )
 
-type SMTP struct{ serverName, addr, user, password, from string }
+type SMTP struct{ serverName, addr, user, password, from, name string }
 
-func Load() (*SMTP, error) {
-	host, user, pass, from := os.Getenv("SMTP_HOST"), os.Getenv("SMTP_USERNAME"), os.Getenv("SMTP_PASSWORD"), os.Getenv("SMTP_FROM")
-	port := os.Getenv("SMTP_PORT")
+func (c Config) Client(pass string) (*SMTP, error) {
+	host, user, from, port := c.Host, c.Username, c.From, c.Port
+	if c.Name == "" {
+		c.Name = "Sakura"
+	}
+	if strings.ContainsAny(c.Name, "\r\n") {
+		return nil, errors.New("发件人名称无效")
+	}
 	if port == "" {
 		port = "587"
 	}
@@ -37,14 +41,14 @@ func Load() (*SMTP, error) {
 		return nil, fmt.Errorf("请检查 SMTP_HOST、SMTP_PORT、SMTP_USERNAME、SMTP_PASSWORD 和 SMTP_FROM")
 	}
 	// SMTP_HOST controls TCP routing. TLS and AUTH use the verified server identity.
-	serverName := strings.TrimSpace(os.Getenv("SMTP_TLS_SERVER_NAME"))
+	serverName := strings.TrimSpace(c.ServerName)
 	if serverName == "" {
 		serverName = host
 	}
 	if strings.ContainsAny(serverName, "/ \t\r\n@") || (strings.Contains(serverName, ":") && net.ParseIP(serverName) == nil) {
 		return nil, fmt.Errorf("SMTP_TLS_SERVER_NAME 应仅填写证书主机名，不含协议和端口")
 	}
-	return &SMTP{serverName: serverName, addr: net.JoinHostPort(host, port), user: user, password: pass, from: from}, nil
+	return &SMTP{serverName: serverName, addr: net.JoinHostPort(host, port), user: user, password: pass, from: from, name: c.Name}, nil
 }
 func (s *SMTP) Send(to, action, code string) error {
 	conn, e := net.DialTimeout("tcp", s.addr, 5*time.Second)
@@ -77,7 +81,7 @@ func (s *SMTP) Send(to, action, code string) error {
 	if e != nil {
 		return s.failure("DATA", e)
 	}
-	_, e = fmt.Fprintf(w, "From: Sakura <%s>\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n你的 Sakura %s验证码为 %s，5 分钟内有效。\r\n请勿与他人分享。如非本人操作，请忽略此邮件。\r\n", s.from, to, time.Now().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", "Sakura · "+action+"验证码"), action, code)
+	_, e = fmt.Fprintf(w, "From: %s <%s>\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n你的 Sakura %s验证码为 %s，5 分钟内有效。\r\n请勿与他人分享。如非本人操作，请忽略此邮件。\r\n", mime.BEncoding.Encode("UTF-8", s.name), s.from, to, time.Now().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", "Sakura · "+action+"验证码"), action, code)
 	if e != nil {
 		return s.failure("body", e)
 	}

@@ -3,8 +3,6 @@ package admin
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -19,19 +17,21 @@ import (
 	p "sakura/server/internal/platform"
 )
 
-func Register(a p.API, root, token string) error {
-	if token == "" {
+func Register(a p.API, root string) error {
+	return register(a, root, func(r p.Request) error {
+		res, e := r.DB.ExecContext(r.Context(), "update console_settings set last_used=now() where import_enabled and import_hash=$1", p.ImportTokenHash(r.Request))
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return p.Failure{Status: 401, Msg: "需要管理员导入令牌"}
+		}
 		return nil
-	}
-	if len(token) < 32 || strings.TrimSpace(token) != token {
-		return errors.New("ADMIN_IMPORT_TOKEN 至少 32 字节且首尾不能有空白")
-	}
-	digest := sha256.Sum256([]byte(token))
+	})
+}
+func register(a p.API, root string, authorize func(p.Request) error) error {
 	route := func(path string, limit int64, h p.Handler) {
-		a.RouteLimit("POST /api/v1/admin/"+path, false, limit, func(r p.Request) (any, error) {
-			if subtle.ConstantTimeCompare(p.TokenHash(r.Request), digest[:]) != 1 {
-				return nil, p.Failure{Status: 401, Msg: "需要管理员导入令牌"}
-			}
+		a.Authorized("POST /api/v1/admin/"+path, limit, func(r *p.Request) error { return authorize(*r) }, func(r p.Request) (any, error) {
 			if r.ContentLength > limit {
 				return nil, p.Failure{Status: 413, Msg: "请求体过大"}
 			}

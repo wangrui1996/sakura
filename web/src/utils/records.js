@@ -5,7 +5,7 @@ export function recordTitle(r,names={}){
 }
 export function abilities(rows){
   return Object.entries(skills).map(([skill,name])=>{
-    const group=rows.filter(r=>r.mode && r.skill===skill)
+    const group=rows.filter(r=>r.skill===skill)
     const sum=k=>group.reduce((n,r)=>n+Number(r[k]),0)
     const correct=sum('correct'),total=sum('total')
     return {skill,name,correct,total,accuracy:percent(correct,total)}

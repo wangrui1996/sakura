@@ -1,6 +1,7 @@
 package learning
 
 import (
+	"encoding/json"
 	p "sakura/server/internal/platform"
 	"strings"
 )
@@ -26,14 +27,13 @@ func progressList(r p.Request, k itemKind) (any, error) {
 	default:
 		return nil, p.Bad("无效学习状态")
 	}
-	return r.List(`select `+k.columns+`,u.level,u.position as unit_position,u.title as unit_title,
-        coalesce(s.is_learned,false) as is_learned,coalesce(s.is_favorite,false) as is_favorite,s.learned_at,s.updated_at,s.favorite_at
+	return r.List(`select `+k.progressColumns()+`
         from `+k.table+` i join learning_units u on u.id=i.unit_id
         left join `+k.progress+` s on s.`+k.key+`=i.id and s.user_id=$1
         where u.level=$2 and ($3::bigint is null or u.id=$3)
         and ($4 in ('','all') or ($4='learned' and coalesce(s.is_learned,false))
             or ($4='unlearned' and not coalesce(s.is_learned,false)) or ($4='favorite' and coalesce(s.is_favorite,false)))
-        and ($5='' or strpos(lower(concat_ws(' ',i.`+k.label+`,i.reading,i.meaning)),lower($5))>0)
+        and `+k.matches("$5")+`
         order by u.position,i.position`, r.User.ID, level, unit, state, strings.TrimSpace(r.URL.Query().Get("q")))
 }
 
@@ -73,12 +73,14 @@ func patchProgress(r p.Request, k itemKind) (any, error) {
 }
 
 // Count actual knowledge points; absent progress means false. Unit completion is derived, not stored.
-const countsCTE = `with item_states as (
+const countsCTE = `with selected_units as (
+    select id from learning_units where level=$2 and ($3='' or skill=$3)
+), item_states as (
     select i.unit_id,coalesce(s.is_learned,false) learned,coalesce(s.is_favorite,false) favorite
-    from vocabulary_items i left join user_vocabulary_progress s on s.vocabulary_id=i.id and s.user_id=$1
+    from vocabulary_items i join selected_units u on u.id=i.unit_id left join user_vocabulary_progress s on s.vocabulary_id=i.id and s.user_id=$1
     union all
     select i.unit_id,coalesce(s.is_learned,false),coalesce(s.is_favorite,false)
-    from grammar_points i left join user_grammar_progress s on s.grammar_id=i.id and s.user_id=$1
+    from grammar_points i join selected_units u on u.id=i.unit_id left join user_grammar_progress s on s.grammar_id=i.id and s.user_id=$1
 ), counts as (
     select unit_id,count(*) as total,count(*) filter(where learned) as learned,
         count(*) filter(where favorite) as favorite from item_states group by unit_id
@@ -113,6 +115,9 @@ func statistics(r p.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Statistics(r, level, skill)
+}
+func Statistics(r p.Request, level, skill string) (any, error) {
 	return r.List(countsCTE+` select $2::text as level,k.skill,count(u.id) as unit_count,
         count(u.id) filter(where c.total>0 and c.learned=c.total) as completed_unit_count,
         coalesce(sum(c.total),0) as total,coalesce(sum(c.learned),0) as learned,
@@ -122,4 +127,39 @@ func statistics(r p.Request) (any, error) {
         left join learning_units u on u.skill=k.skill and u.level=$2
         left join counts c on c.unit_id=u.id where ($3='' or k.skill=$3)
         group by k.skill order by k.skill`, r.User.ID, level, skill)
+}
+
+// FavoritePage uses the same fields and search predicate as the learning list.
+func FavoritePage(r p.Request, w p.Window, name, level, term, order string, countOnly bool) (p.Page, error) {
+	k := vocabulary
+	if name == "grammar" {
+		k = grammar
+	}
+	from := "from " + k.progress + " s join " + k.table + " i on i.id=s." + k.key + " join learning_units u on u.id=i.unit_id where s.user_id=$1 and s.is_favorite and u.level=$2 and " + k.matches("$3")
+	args := []any{r.User.ID, level, term}
+	var total *int
+	if len(w.Cursor.Keys) == 0 {
+		total = new(int)
+		if e := r.DB.QueryRowContext(r.Context(), "select count(*) "+from, args...).Scan(total); e != nil {
+			return p.Page{}, e
+		}
+		if countOnly || *total == 0 {
+			return p.Page{Total: total, Items: []json.RawMessage{}}, nil
+		}
+	}
+	keys := []p.Key{p.Instant("coalesce(s.favorite_at,'1970-01-01'::timestamptz)"), p.Number("i.id")}
+	if order == "sequence" {
+		keys = []p.Key{p.Number("u.position"), p.Number("i.position"), p.Number("i.id")}
+	}
+	page, e := w.Fetch(r, p.PageQuery{Select: k.progressColumns(), From: from, Args: args, Keys: keys, Asc: order == "sequence"})
+	page.Total = total
+	return page, e
+}
+
+func (k itemKind) progressColumns() string {
+	return k.columns + `,u.level,u.position as unit_position,u.title as unit_title,
+        coalesce(s.is_learned,false) as is_learned,coalesce(s.is_favorite,false) as is_favorite,s.learned_at,s.updated_at,s.favorite_at`
+}
+func (k itemKind) matches(arg string) string {
+	return `(` + arg + `='' or strpos(lower(concat_ws(' ',i.` + k.label + `,i.reading,i.meaning,i.source_no)),lower(` + arg + `))>0)`
 }

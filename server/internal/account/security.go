@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
+
 	"log"
 	"net"
 	"net/http"
@@ -16,7 +16,7 @@ import (
 	delivery "sakura/server/internal/mail"
 	p "sakura/server/internal/platform"
 	v "sakura/server/internal/verification"
-	"strconv"
+
 	"strings"
 	"time"
 )
@@ -37,13 +37,6 @@ type service struct {
 
 func load() (*service, error) {
 	s := &service{slots: make(chan struct{}, 12)}
-	if val := os.Getenv("REGISTER_EMAIL_VERIFY"); val != "" {
-		enabled, e := strconv.ParseBool(val)
-		if e != nil {
-			return nil, fmt.Errorf("REGISTER_EMAIL_VERIFY 应为 true 或 false")
-		}
-		s.Verify = enabled
-	}
 	for _, cidr := range strings.Split(os.Getenv("TRUSTED_PROXY_CIDRS"), ",") {
 		if strings.TrimSpace(cidr) == "" {
 			continue
@@ -53,13 +46,6 @@ func load() (*service, error) {
 			return nil, e
 		}
 		s.trusted = append(s.trusted, block)
-	}
-	if s.Verify {
-		m, e := delivery.Load()
-		if e != nil {
-			return nil, e
-		}
-		s.smtp = m
 	}
 	store, e := v.NewStore()
 	if e != nil {
@@ -285,7 +271,7 @@ func cleanup(ctx context.Context, db *sql.DB) {
 	ticker := time.NewTicker(10 * time.Minute)
 	defer ticker.Stop()
 	for {
-		for _, q := range []string{"delete from auth_challenges where expires_at<=now()", "delete from auth_limits where expires_at<=now()"} {
+		for _, q := range []string{"delete from admin_sessions where expires_at<=now()", "delete from auth_challenges where expires_at<=now()", "delete from auth_limits where expires_at<=now()"} {
 			if _, e := db.ExecContext(ctx, q); e != nil {
 				if ctx.Err() != nil {
 					return
@@ -298,5 +284,24 @@ func cleanup(ctx context.Context, db *sql.DB) {
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// Each request gets a snapshot. Existing sends finish with their original settings.
+func (s *service) configured(fn func(*service) p.Handler) p.Handler {
+	return func(r p.Request) (any, error) {
+		cfg, e := delivery.Read(r)
+		if e != nil {
+			return nil, e
+		}
+		local := *s
+		local.Verify = cfg.Mail.Enabled && cfg.Mail.Verify
+		if local.Verify && r.URL.Path != "/api/v1/auth/config" {
+			local.smtp, e = cfg.Sender()
+			if e != nil {
+				return nil, e
+			}
+		}
+		return fn(&local)(r)
 	}
 }

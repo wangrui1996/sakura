@@ -32,7 +32,7 @@ function jump(id) {
 </script>
 
 <template>
-  <PaperFrame :title="paperName(attempt)" :subtitle="`第 ${number} / ${attempt.sections.length} 阶段 · ${stage.title}`">
+  <PaperFrame :title="paperName(attempt)" :subtitle="`${attempt.without_listening?'非听力 · ':''}第 ${number} / ${attempt.sections.length} 阶段 · ${stage.title}`">
     <template #controls>
       <template v-if="stage.started_at">
         <div class="time" :class="{warn:limit-used<=600000,over:used>=limit}" role="timer">

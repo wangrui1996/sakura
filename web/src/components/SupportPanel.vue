@@ -1,14 +1,14 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import NavIcon from './NavIcon.vue'
-const props = defineProps({ codes: { type: Array, required: true } })
+const props = defineProps({text:String, codes: { type: Array, required: true } })
 const emit = defineEmits(['missing'])
 const selected = ref(props.codes[0].key)
 const keys = computed(() => props.codes.map(code => code.key))
 watch(keys, value => { if (!value.includes(selected.value)) selected.value = value[0] })
 </script>
 <template>
-  <p>如果 Sakura 对你的日语学习有帮助，欢迎自愿赞助，支持网站维护和内容整理。</p>
+  <p v-if="text" class="pre">{{text}}</p><p v-else>如果 Sakura 对你的日语学习有帮助，欢迎自愿赞助，支持网站维护和内容整理。</p>
   <div v-if="codes.length > 1" class="switcher" role="group" aria-label="支付方式">
     <button v-for="code in codes" :key="code.key" type="button"
       :aria-pressed="selected === code.key" @click="selected = code.key">{{ code.name }}</button>
