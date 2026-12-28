@@ -27,6 +27,7 @@ import (
 	"sakura/server/internal/question"
 	"sakura/server/internal/review"
 	"sakura/server/internal/site"
+	"sakura/server/internal/storage"
 	"sakura/server/migrations"
 	"syscall"
 	"time"
@@ -74,7 +75,12 @@ func run() error {
 	if *migrateOnly {
 		return nil
 	}
-	mux, e := routes(ctx, dataBase)
+	root, e := openStorage()
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	mux, e := routes(ctx, dataBase, root)
 	if e != nil {
 		return e
 	}
@@ -96,7 +102,11 @@ func main() {
 	}
 }
 
-func routes(ctx context.Context, dataBase *sql.DB) (*http.ServeMux, error) {
+func openStorage() (*storage.Store, error) {
+	return storage.New(env("STORAGE_ROOT", "./data/storage"))
+}
+
+func routes(ctx context.Context, dataBase *sql.DB, root *storage.Store) (*http.ServeMux, error) {
 	a := p.API{DB: dataBase, Mux: http.NewServeMux()}
 	if err := account.Register(ctx, a); err != nil {
 		return nil, err
@@ -113,8 +123,7 @@ func routes(ctx context.Context, dataBase *sql.DB) (*http.ServeMux, error) {
 	attempt.Register(a)
 	review.Register(a)
 
-	site.Register(a)
-	root := env("MEDIA_ROOT", "./media")
+	site.Register(a, root)
 	media.Register(a, root)
 	if err := admin.Register(a, root); err != nil {
 		return nil, err

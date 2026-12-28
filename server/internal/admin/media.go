@@ -2,26 +2,24 @@ package admin
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	p "sakura/server/internal/platform"
+	"sakura/server/internal/storage"
 )
 
 func detect(data []byte, extension string) string {
 	if len(data) == 0 {
 		return ""
 	}
-	if extension == ".srt" || extension == ".vtt" || extension == ".lrc" || extension == ".ass" {
+	if subtitle(extension) {
 		if !utf8.Valid(data) || bytes.Contains(data, []byte{0}) {
 			return ""
 		}
@@ -49,37 +47,62 @@ func detect(data []byte, extension string) string {
 	}
 	return ""
 }
-func upload(r p.Request, root string) (any, error) {
-	if err := r.ParseMultipartForm(2 << 20); err != nil {
-		var large *http.MaxBytesError
-		if errors.As(err, &large) {
-			return nil, err
-		}
+
+// Stream multipart directly to STORAGE_ROOT, including uploads over 2 MiB.
+func upload(r p.Request, store *storage.Store) (any, error) {
+	reader, err := r.MultipartReader()
+	if err != nil {
 		return nil, p.Bad("请上传 multipart/form-data 文件")
 	}
-	defer r.MultipartForm.RemoveAll()
-	files := r.MultipartForm.File["file"]
-	if len(files) != 1 || len(r.MultipartForm.File) != 1 {
+	var tmp *storage.Pending
+	var ext string
+	var duration *int
+	for {
+		part, e := reader.NextPart()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return nil, e
+		}
+		if part.FileName() != "" {
+			if tmp != nil || part.FormName() != "file" {
+				return nil, p.Bad("需要一个 file 文件")
+			}
+			ext = strings.ToLower(filepath.Ext(part.FileName()))
+			limit := int64(64 << 20)
+			if subtitle(ext) {
+				limit = 4 << 20
+			}
+			tmp, e = store.Stage(part, limit)
+			if errors.Is(e, storage.ErrTooLarge) {
+				return nil, p.Failure{Status: 413, Msg: "媒体文件超过限制"}
+			}
+			if e != nil {
+				return nil, e
+			}
+			defer tmp.Discard()
+		} else if part.FormName() == "duration_ms" {
+			raw, e := io.ReadAll(io.LimitReader(part, 11))
+			if e != nil {
+				return nil, e
+			}
+			n, e := strconv.ParseInt(string(raw), 10, 32)
+			if e != nil || len(raw) > 10 || n <= 0 || duration != nil {
+				return nil, p.Bad("duration_ms 应为音频时长正整数")
+			}
+			value := int(n)
+			duration = &value
+		}
+	}
+	if tmp == nil {
 		return nil, p.Bad("需要一个 file 文件")
 	}
-	if files[0].Size > 64<<20 {
-		return nil, p.Failure{Status: 413, Msg: "文件超过 64 MiB"}
-	}
-	f, err := files[0].Open()
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	// 字幕校验完整 UTF-8，其余媒体仅检查文件头。
-	ext := strings.ToLower(filepath.Ext(files[0].Filename))
 	size := int64(512)
-	if ext == ".vtt" || ext == ".srt" || ext == ".lrc" || ext == ".ass" {
-		if files[0].Size > 4<<20 {
-			return nil, p.Bad("字幕超过 4 MiB")
-		}
-		size = files[0].Size
+	if subtitle(ext) {
+		size = tmp.Size
 	}
-	head, err := io.ReadAll(io.LimitReader(f, size))
+	head, err := tmp.Head(size)
 	if err != nil {
 		return nil, err
 	}
@@ -87,34 +110,11 @@ func upload(r p.Request, root string) (any, error) {
 	if typ == "" {
 		return nil, p.Failure{Status: 415, Msg: "不支持的媒体格式"}
 	}
-	var duration *int
-	if v := r.MultipartForm.Value["duration_ms"]; len(v) > 0 {
-		n, e := strconv.Atoi(v[0])
-		if e != nil || n < 1 || n > 2147483647 || !strings.HasPrefix(typ, "audio/") {
-			return nil, p.Bad("duration_ms 应为音频时长正整数")
-		}
-		duration = &n
+	if duration != nil && !strings.HasPrefix(typ, "audio/") {
+		return nil, p.Bad("仅音频可指定时长")
 	}
-	if err = os.MkdirAll(root, 0750); err != nil {
-		return nil, err
-	}
-	tmp, err := os.CreateTemp(root, ".upload-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(tmp.Name())
-	hash := sha256.New()
-	_, err = io.Copy(io.MultiWriter(tmp, hash), io.MultiReader(bytes.NewReader(head), f))
-	closeErr := tmp.Close()
-	if err != nil {
-		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	digest := hex.EncodeToString(hash.Sum(nil))
-	key := "sha256-" + digest
-	dest := filepath.Join(root, key)
+	digest := tmp.Digest
+	key := mediaKey(typ, digest)
 	var id int64
 	var actual sql.NullInt64
 	err = r.Tx(func(tx *sql.Tx) error {
@@ -132,7 +132,7 @@ func upload(r p.Request, root string) (any, error) {
 		if e != nil {
 			return e
 		}
-		return os.Rename(tmp.Name(), dest)
+		return tmp.Commit(storage.Media, key)
 	})
 	if err != nil {
 		return nil, err
@@ -142,4 +142,17 @@ func upload(r p.Request, root string) (any, error) {
 		out["duration_ms"] = actual.Int64
 	}
 	return out, nil
+}
+
+func subtitle(ext string) bool {
+	return ext == ".vtt" || ext == ".srt" || ext == ".ass" || ext == ".lrc"
+}
+func mediaKey(mime, digest string) string {
+	folder := "subtitles"
+	if strings.HasPrefix(mime, "audio/") {
+		folder = "audio"
+	} else if strings.HasPrefix(mime, "image/") {
+		folder = "images"
+	}
+	return folder + "/" + digest[:2] + "/sha256-" + digest
 }

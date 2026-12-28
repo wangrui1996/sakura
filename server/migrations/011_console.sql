@@ -15,7 +15,7 @@ CREATE TABLE console_settings(
  CHECK(NOT mfa OR (email<>'' AND secret IS NOT NULL AND smtp->>'Enabled'='true'))
 );
 INSERT INTO console_settings DEFAULT VALUES;
-CREATE TABLE site_images(provider text PRIMARY KEY CHECK(provider IN ('wechat','alipay')), mime text NOT NULL, data bytea NOT NULL);
+CREATE TABLE site_images(provider text PRIMARY KEY CHECK(provider IN ('wechat','alipay')), mime text NOT NULL, storage_key text NOT NULL);
 CREATE TABLE notices(id bigserial PRIMARY KEY,title text NOT NULL,content text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),published_at timestamptz,active boolean NOT NULL DEFAULT false);
 CREATE UNIQUE INDEX one_notice ON notices(active) WHERE active;

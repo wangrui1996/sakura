@@ -4,16 +4,16 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
-	"sakura/server/internal/permission"
-	p "sakura/server/internal/platform"
 	"strconv"
 	"strings"
+
+	"sakura/server/internal/permission"
+	p "sakura/server/internal/platform"
+	"sakura/server/internal/storage"
 )
 
 // 音频额外校验会员权益，字幕及未公开媒体仍校验作答归属。
-func Register(a p.API, root string) {
+func Register(a p.API, root *storage.Store) {
 	a.Mux.HandleFunc("GET /api/v1/media/{id}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -58,26 +58,11 @@ func Register(a p.API, root string) {
 				return
 			}
 		}
-		base, err := filepath.EvalSymlinks(root)
-		if err != nil || !filepath.IsLocal(key) {
-			http.NotFound(w, r)
-			return
-		}
-		file, err := filepath.EvalSymlinks(filepath.Join(base, key))
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		rel, err := filepath.Rel(base, file)
-		if err != nil || !filepath.IsLocal(rel) {
-			http.NotFound(w, r)
-			return
-		}
 		if !(strings.HasPrefix(mime, "audio/") || mime == "image/png" || mime == "image/jpeg" || mime == "image/webp" || mime == "text/vtt" || mime == "text/plain") {
 			http.Error(w, "unsupported media", 415)
 			return
 		}
-		f, err := os.Open(file)
+		f, err := root.Open(storage.Media, key)
 		if err != nil {
 			http.NotFound(w, r)
 			return

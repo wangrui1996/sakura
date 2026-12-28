@@ -7,17 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"io"
 	"mime"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	p "sakura/server/internal/platform"
+	"sakura/server/internal/storage"
 )
 
-func Register(a p.API, root string) error {
+func Register(a p.API, root *storage.Store) error {
 	return register(a, root, func(r p.Request) error {
 		res, e := r.DB.ExecContext(r.Context(), "update console_settings set last_used=now() where import_enabled and import_hash=$1", p.ImportTokenHash(r.Request))
 		if e != nil {
@@ -29,7 +30,7 @@ func Register(a p.API, root string) error {
 		return nil
 	})
 }
-func register(a p.API, root string, authorize func(p.Request) error) error {
+func register(a p.API, root *storage.Store, authorize func(p.Request) error) error {
 	route := func(path string, limit int64, h p.Handler) {
 		a.Authorized("POST /api/v1/admin/"+path, limit, func(r *p.Request) error { return authorize(*r) }, func(r p.Request) (any, error) {
 			if r.ContentLength > limit {

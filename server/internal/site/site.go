@@ -1,18 +1,21 @@
 package site
 
 import (
+	"context"
+	"database/sql"
+	"io"
 	"net/http"
+
 	p "sakura/server/internal/platform"
+	"sakura/server/internal/storage"
 )
 
-func Register(a p.API) {
+func Register(a p.API, store *storage.Store) {
 	a.Admin("GET", "site", func(r p.Request) (any, error) { return read(r) })
 	a.Admin("PUT", "contact", save("contact"))
 	a.Admin("PUT", "support", save("support"))
 	a.Admin("GET", "site/{provider}", func(r p.Request) (any, error) {
-		var data []byte
-		var mime string
-		e := r.DB.QueryRowContext(r.Context(), "select data,mime from site_images where provider=$1", r.PathValue("provider")).Scan(&data, &mime)
+		data, mime, e := readImage(r.Context(), a.DB, store, r.PathValue("provider"), false)
 		return map[string]any{"mime": mime, "data": data}, e
 	})
 	a.AdminLimit("PUT", "site/{provider}", 6<<20, func(r p.Request) (any, error) {
@@ -36,14 +39,18 @@ func Register(a p.API) {
 		if len(b.Data) > 4<<20 || format == "" || !validImage(b.Data, format) {
 			return nil, p.Bad("请上传 4 MB 内的 PNG、JPEG 或 WebP 图片")
 		}
-		_, e := r.DB.ExecContext(r.Context(), `insert into site_images values($1,$2,$3) on conflict(provider) do update set mime=$2,data=$3`, provider, mime, b.Data)
+		key, e := store.PutSupport(b.Data)
+		if e != nil {
+			return nil, e
+		}
+		_, e = r.DB.ExecContext(r.Context(), `insert into site_images(provider,mime,storage_key) values($1,$2,$3)
+ on conflict(provider) do update set mime=$2,storage_key=$3`, provider, mime, key)
 		return true, e
 	})
 	a.Route("GET /api/v1/site", false, Public)
 	a.Mux.HandleFunc("GET /api/v1/site/support/{provider}", func(w http.ResponseWriter, r *http.Request) {
-		var data []byte
-		var mime string
-		if a.DB.QueryRowContext(r.Context(), `select data,mime from site_images,console_settings where provider=$1 and site->>'Support'='true'`, r.PathValue("provider")).Scan(&data, &mime) != nil {
+		data, mime, err := readImage(r.Context(), a.DB, store, r.PathValue("provider"), true)
+		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -52,6 +59,24 @@ func Register(a p.API) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Write(data)
 	})
+}
+
+func readImage(ctx context.Context, db *sql.DB, store *storage.Store, provider string, public bool) ([]byte, string, error) {
+	var key, mime string
+	query := "select storage_key,mime from site_images where provider=$1"
+	if public {
+		query += " and exists(select 1 from console_settings where site->>'Support'='true')"
+	}
+	if err := db.QueryRowContext(ctx, query, provider).Scan(&key, &mime); err != nil {
+		return nil, "", err
+	}
+	f, err := store.Open(storage.Support, key)
+	if err != nil {
+		return nil, "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	return data, mime, err
 }
 
 func Public(r p.Request) (any, error) {
