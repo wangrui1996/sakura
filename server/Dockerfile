@@ -27,9 +27,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # =========================
 # 最终运行阶段
 # =========================
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:latest
 
 WORKDIR /
+
+ENV STORAGE_ROOT=/storage
 
 COPY --from=build /api /api
 
