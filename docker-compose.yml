@@ -27,7 +27,7 @@ services:
       DATABASE_URL: "postgresql://sakura:${DB_PASSWORD:-a076a01eda83dc9fa81ee3f1feb5997f0df3b6bd75710d7672c1e7d7220699ce}@db:5432/sakura?sslmode=disable"
       LISTEN_ADDR: 0.0.0.0:8080
       MEDIA_ROOT: /media
-      ADMIN_IMPORT_TOKEN: "${ADMIN_IMPORT_TOKEN:-bfb62ac53e34869be648dae6f0cd3ede2a6ea1064af463cf2bb551ec96d5b876}"
+      ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
     volumes:
       - ./media:/media:ro
     depends_on:
