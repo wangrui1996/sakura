@@ -8,6 +8,7 @@ import (
 )
 
 type Access struct {
+	Analysis    bool `json:"analysis"`
 	Audio       bool `json:"audio"`
 	Statistics  bool `json:"statistics"`
 	HistoryDays int  `json:"history_days"`
@@ -17,10 +18,14 @@ func resolve(c membership.Settings, u p.User) Access {
 	signed := u.ID > 0
 	b := c.Benefits
 	if !c.Enabled {
-		b = membership.Benefits{Audio: "public", Statistics: "login"}
+		b = membership.Benefits{Analysis: "public", Audio: "public", Statistics: "login"}
+	}
+	allowed := func(rule string) bool {
+		return rule == "public" || signed && (rule == "login" || u.Member)
 	}
 	a := Access{
-		Audio:      b.Audio == "public" || signed && (b.Audio == "login" || u.Member),
+		Analysis:   allowed(b.Analysis),
+		Audio:      allowed(b.Audio),
 		Statistics: signed && (b.Statistics == "login" || u.Member),
 	}
 	if signed && !u.Member {

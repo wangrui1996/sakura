@@ -40,23 +40,25 @@ func register(a p.API, root *storage.Store, authorize func(p.Request) error) err
 		})
 	}
 	route("media", 65<<20, func(r p.Request) (any, error) { return upload(r, root) })
-	for _, kind := range []string{"questions", "learning/vocabulary", "learning/grammar", "papers"} {
+	for _, kind := range []string{"questions", "reading-analysis", "learning/vocabulary", "learning/grammar", "papers"} {
 		route("import/"+kind, 16<<20, func(r p.Request) (any, error) { return run(r, kind) })
 	}
 	return nil
 }
 
 type batch struct {
-	Level         string     `json:"level"`
-	Materials     []material `json:"materials"`
-	Questions     []question `json:"questions"`
-	Unit          *unit      `json:"unit"`
-	Items         []item     `json:"items"`
-	UnitQuestions []string   `json:"unit_questions"`
-	UnitGroups    []group    `json:"unit_groups"`
-	Papers        []paper    `json:"papers"`
+	Analyses      []analysisEntry `json:"analyses"`
+	Level         string          `json:"level"`
+	Materials     []material      `json:"materials"`
+	Questions     []question      `json:"questions"`
+	Unit          *unit           `json:"unit"`
+	Items         []item          `json:"items"`
+	UnitQuestions []string        `json:"unit_questions"`
+	UnitGroups    []group         `json:"unit_groups"`
+	Papers        []paper         `json:"papers"`
 }
 type result struct {
+	Analyses  []string         `json:"analyses,omitempty"`
 	Materials map[string]int64 `json:"materials"`
 	Questions map[string]int64 `json:"questions"`
 	UnitID    int64            `json:"unit_id,omitempty"`
@@ -120,6 +122,10 @@ func run(r p.Request, kind string) (any, error) {
 		}
 		return nil, p.Bad("只接受一个 JSON 对象")
 	}
+	if kind == "reading-analysis" && (len(b.Analyses) == 0 || b.Materials != nil || b.Questions != nil || b.Papers != nil) ||
+		len(b.Analyses) > 0 && kind != "reading-analysis" && kind != "questions" {
+		return nil, p.Bad("精读请随阅读题或单独导入")
+	}
 	learning := strings.HasPrefix(kind, "learning/")
 	if !p.Level(b.Level) || (kind == "papers") != (len(b.Papers) > 0) ||
 		(learning && b.Unit == nil) || (!learning && (b.Unit != nil || b.Items != nil || b.UnitQuestions != nil || b.UnitGroups != nil)) ||
@@ -144,6 +150,11 @@ func run(r p.Request, kind string) (any, error) {
 		for i, q := range b.Questions {
 			if err := d.question(q); err != nil {
 				return at(fmt.Sprintf("questions[%d]", i), err)
+			}
+		}
+		if len(b.Analyses) > 0 {
+			if err := d.saveAnalyses(b.Analyses); err != nil {
+				return err
 			}
 		}
 		if learning {

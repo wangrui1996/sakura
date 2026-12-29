@@ -2,7 +2,7 @@
 const benefits = defineModel({ type: Object, required: true })
 const days = [7, 30, 90, 0]
 function reset() {
-  benefits.value = { audio_access: 'member', statistics_access: 'member', history_days: 30 }
+  benefits.value = { audio_access: 'member', analysis_access: 'public', statistics_access: 'member', history_days: 30 }
 }
 </script>
 <template>
@@ -11,7 +11,15 @@ function reset() {
       <h2>会员权益</h2>
       <button class="text-button" type="button" @click="reset">恢复默认权益</button>
     </div>
-    <p class="muted">以下设置适用于非会员。有效会员可播放音频、查看完整统计和全部历史记录。</p>
+    <p class="muted">以下设置适用于非会员。有效会员可使用精读、播放音频、查看完整统计和全部历史记录。</p>
+    <label>
+      <span>阅读精读<small>仅在材料已配有精读时显示，考试交卷后可查看。</small></span>
+      <select v-model="benefits.analysis_access" aria-label="阅读精读">
+        <option value="public">所有人</option>
+        <option value="login">登录用户</option>
+        <option value="member">仅会员</option>
+      </select>
+    </label>
     <label>
       <span
         >服务器音频<small

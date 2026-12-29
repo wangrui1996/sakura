@@ -48,6 +48,7 @@ async function redeem() {
       }}</strong>
       <small v-if="info.expires">到期时间 {{ date(info.expires) }}</small>
       <ul v-if="c.benefits">
+        <li v-if="c.benefits.analysis_access==='member'">阅读精读，查看逐句翻译、文法和词源</li>
         <li v-if="c.benefits.audio_access==='member'">播放听力音频，参加包含听力的完整考试</li>
         <li v-if="c.benefits.statistics_access==='member'">查看详细学习统计与每日趋势</li>
         <li v-if="c.benefits.history_days">查看全部学习记录，普通用户可查看最近 {{c.benefits.history_days}} 天</li>

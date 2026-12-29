@@ -73,6 +73,9 @@ item_details AS (
            item.section_id, item.label AS "group", item.instructions, item.item_no,
            question.prompt, question.presentation, item.selected_option_id, item.result,
            CASE WHEN material.id IS NOT NULL THEN jsonb_build_object(
+               'id', material.id,
+               'has_analysis', (SELECT status='submitted' OR mode NOT IN ('past_exam','mock_exam') FROM current_attempt)
+                   AND EXISTS(SELECT FROM reading_analyses ra WHERE ra.material_id=material.id),
                'title',   material.title,
                'content', material.content,
                'media',   coalesce(item_media.media, '[]'::jsonb)

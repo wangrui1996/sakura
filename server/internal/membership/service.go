@@ -14,6 +14,7 @@ import (
 )
 
 type Benefits struct {
+	Analysis    string `json:"analysis_access"`
 	Audio       string `json:"audio_access"`
 	Statistics  string `json:"statistics_access"`
 	HistoryDays int    `json:"history_days"`
@@ -21,6 +22,7 @@ type Benefits struct {
 
 func (b Benefits) valid() bool {
 	return slices.Contains([]string{"public", "login", "member"}, b.Audio) &&
+		slices.Contains([]string{"public", "login", "member"}, b.Analysis) &&
 		slices.Contains([]string{"login", "member"}, b.Statistics) &&
 		slices.Contains([]int{0, 7, 30, 90}, b.HistoryDays)
 }
@@ -37,7 +39,7 @@ func Snapshot(r p.Request) (Settings, error) {
 	return parse(data, e)
 }
 func defaults() Settings {
-	return Settings{Redeem: true, Stack: true, Show: true, Name: "会员", Success: "会员激活成功", Benefits: Benefits{Audio: "member", Statistics: "member", HistoryDays: 30}}
+	return Settings{Redeem: true, Stack: true, Show: true, Name: "会员", Success: "会员激活成功", Benefits: Benefits{Analysis: "public", Audio: "member", Statistics: "member", HistoryDays: 30}}
 }
 func parse(data []byte, e error) (Settings, error) {
 	c := defaults()
@@ -57,7 +59,7 @@ func Register(a p.API) {
 			return nil, p.Bad("请填写 20 字以内的会员名称")
 		}
 		if !c.Benefits.valid() {
-			return nil, p.Bad("请检查音频、详细统计或历史记录设置")
+			return nil, p.Bad("请检查精读、音频、详细统计或历史记录设置")
 		}
 		data, _ := json.Marshal(c)
 		_, e := r.DB.ExecContext(r.Context(), "update membership_settings set config=$1", data)

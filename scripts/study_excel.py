@@ -164,7 +164,33 @@ def parse_unit(w, skill):
     return dict(unit=unit,level=level,skill=skill,items=items,materials=mats,questions=qs)
 
 
+def analysis_entry(code, value, loc):
+    content = needed(value, loc+' 精读')
+    require(len(code.encode()) <= 160, loc+' 编码过长')
+    require('<blockquote>' in content and '</blockquote>' in content,
+            loc+' 需要用 blockquote 包裹精读解析')
+    return dict(material_code=code, content=content)
+
+
+def parse_analyses(book):
+    entries = {}
+    levels = set()
+    for r, loc in rows(book, 'reading_analysis', ['material_key', 'analysis'], header=1):
+        key = needed(r['material_key'], loc)
+        level = txt(r.get('level'))
+        if not level and re.match(r'^N[1-5]R', key):
+            level = key[:2]
+        require(level in LEVELS, loc+' 请填写 level 或使用 N3R0001 形式的材料编号')
+        levels.add(level)
+        code = f'{level}/reading/m/{key}'
+        require(code not in entries, loc+' 材料重复 '+key)
+        entries[code] = analysis_entry(code, r['analysis'], loc)
+    require(len(levels)==1 and entries, '精读文件必须是单一等级且非空')
+    return dict(level=levels.pop(), analyses=list(entries.values()))
+
+
 def parse_reading(w):
+    analyses = {}
     mats={}; qs=[]; levels=set(); titles={}; keys=set()
     fields=['seq','material_key','question_no','level','type_code','title','text','stem','choice_1','choice_2','choice_3','choice_4','correct_choice','explanation']
     for r,loc in rows(w,'reading',fields,header=1):
@@ -178,6 +204,9 @@ def parse_reading(w):
             # 原版包含受控 HTML；保留标签、实体、换行，不二次转义。
             block={'type':'html' if re.search(r'<[a-zA-Z][^>]*>',body) else 'text','text':body}
             item=dict(title=title,content=[block]);require(mat not in mats or mats[mat]==item,loc+' 同一文章正文不一致');mats[mat]=item
+        if txt(r.get('analysis')):
+            require(mat not in analyses, loc+' 同一材料精读只能填写一次')
+            analyses[mat] = analysis_entry(f'{level}/reading/m/{mat}',r['analysis'],loc)
         opts=[needed(r[f'choice_{i}'],loc) for i in range(1,5)]
         m=re.match(r'^正确答案[：:]\s*([1-4])',txt(r['explanation']))
         require(not m or int(m[1])==number(r['correct_choice']),loc+' 解析标注的答案与正确选项不一致')
@@ -185,7 +214,7 @@ def parse_reading(w):
         qs.append(question(key,number(r['seq']),level,typ,r['stem'],opts,number(r['correct_choice']),r['explanation'],mat,meta=meta,review=txt(r.get('note'))))
     require(len(levels)==1 and qs,'阅读文件必须是单一等级且非空')
     require(all(q['material'] in mats for q in qs),'存在缺正文的材料')
-    return dict(unit=None,level=next(iter(levels)),skill='reading',items={},materials=mats,questions=qs)
+    return dict(unit=None,level=next(iter(levels)),skill='reading',analyses=list(analyses.values()),items={},materials=mats,questions=qs)
 
 
 def needs_review(q):
@@ -206,6 +235,8 @@ def needs_review(q):
 
 def convert(book, kind):
     """识别专用模板；其他模板交回原通用解析器。"""
+    if kind == 'reading-analysis':
+        return parse_analyses(book)
     templates = {'词汇学习':'vocabulary', '语法学习':'grammar', 'reading':'reading'}
     found = [v for k,v in templates.items() if k in book.sheetnames]
     if not found:
@@ -224,6 +255,8 @@ def convert(book, kind):
     require(set(data['materials'])=={q['material'] for q in questions if q['material']}, '材料关联错误')
     materials = {k:f'{prefix}/m/{k}' for k in data['materials']}
     out = dict(level=level,materials=[dict(code=materials[k],**v) for k,v in data['materials'].items()], questions=[])
+    if data.get('analyses'):
+        out['analyses'] = data['analyses']
     links = {k:[] for k in data['items']}
     published = []
     seen = {}

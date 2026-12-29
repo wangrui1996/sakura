@@ -8,8 +8,8 @@ const labels = { idle: '朗读文章', loading: '准备中…', playing: '暂停
 </script>
 
 <template>
-  <div v-if="sentences.length" class="voice" lang="zh" role="group" aria-label="文章朗读">
-    <template v-if="supported">
+  <div v-if="sentences.length || $slots.actions" class="voice" lang="zh" role="group" aria-label="阅读工具">
+    <template v-if="sentences.length && supported">
       <button class="start" type="button" :disabled="phase==='loading'" @click="toggle">
         <svg viewBox="0 0 20 20" aria-hidden="true">
           <path v-if="phase==='playing'" d="M4 3h4v14H4zm8 0h4v14h-4z"/>
@@ -24,7 +24,8 @@ const labels = { idle: '朗读文章', loading: '准备中…', playing: '暂停
       </template>
       <span v-if="error" role="alert">{{ error }}</span>
     </template>
-    <span v-else>当前浏览器不支持语音朗读</span>
+    <span v-else-if="sentences.length">当前浏览器不支持语音朗读</span>
+    <slot name="actions"/>
   </div>
   <slot :active="active"/>
 </template>

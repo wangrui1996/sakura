@@ -44,6 +44,7 @@ export const api = {
   questions: filters => request('/questions' + query(filters)),
   question: id => request(`/questions/${id}`),
   questionAnswer: id => request(`/questions/${id}/answer`),
+  analysis: (id, signal) => request(`/materials/${id}/analysis`, { signal }),
   material: id => request(`/materials/${id}`),
   paper: (id, page) => request(`/papers/${id}` + query(page)),
   papers: filters => request('/papers' + query(filters)),

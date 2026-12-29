@@ -5,6 +5,7 @@ const unavailable = () => ({
   membership: {},
   member: false,
   audio: false,
+  analysis: false,
   statistics: false,
   history_days: 0,
   unavailable: true,

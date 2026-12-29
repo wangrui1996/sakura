@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 from urllib.error import HTTPError, URLError
 
-ROUTES = {"reading": "questions", "listening": "questions", "questions": "questions", "vocabulary": "learning/vocabulary",
+ROUTES = {"reading-analysis": "reading-analysis", "reading": "questions", "listening": "questions", "questions": "questions", "vocabulary": "learning/vocabulary",
           "grammar": "learning/grammar", "papers": "papers"}
 
 
@@ -92,7 +92,7 @@ def workbook(path, kind=None):
     sheets = {"基础": "base", "材料": "materials", "题目": "questions",
               "知识点": "items", "单元大题": "unit_groups", "试卷": "papers"}
     try:
-        if kind in ('questions','reading','vocabulary','grammar'):
+        if kind in ('reading-analysis','questions','reading','vocabulary','grammar'):
             if __package__:
                 from .study_excel import convert
             else:
@@ -270,7 +270,7 @@ def main(argv=None):
             else:
                 result = send(args.url,args.kind,path,args.preview,publish_all=args.publish_all)
             counts = "，".join(f"{name} {len(result.get(k, []))}" for k,name in
-                               (("materials","材料"),("questions","题目"),("items","知识点"),("papers","试卷")))
+                               (("materials","材料"),("analyses","精读"),("questions","题目"),("items","知识点"),("papers","试卷")))
             status = "结构校验（未检查媒体，未上传）" if args.structure_only else ("预览（未上传）" if args.preview else "已导入")
             print(f"{path.name}  {status}  {counts}")
 

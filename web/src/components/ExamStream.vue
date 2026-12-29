@@ -186,7 +186,7 @@ function readAgain(index) {
       <div ref="list" class="exam-paper" lang="ja">
         <article v-for="(item,i) in rows" :key="item.id" class="question-panel" :data-item="item.id" :class="{listening:currentAudio.includes(item.id)}">
           <PaperHeading v-if="!sameGroup(item,rows[i-1])" :title="numberOf(item).title" :instructions="item.instructions"/>
-          <QuestionItem :item="item" :number="numberOf(item)" :selected="item.selected_option_id"
+          <QuestionItem taking-exam :item="item" :number="numberOf(item)" :selected="item.selected_option_id"
             :material-visible="!shared(item,rows[i-1])" :disabled="busy || saving.has(item.id) || !canAnswer(attempt,item)"
             :personal="!guest" :favorite="item.favorite" :fav-busy="favBusy" stream
             @choose="$emit('answer',item,$event)" @favorite="$emit('favorite',item)">

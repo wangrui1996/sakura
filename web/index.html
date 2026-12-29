@@ -1,1 +1,41 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f8f7f4"><title>Sakura · 日语学习</title></head><body><div id="app"></div><script type="module" src="/src/main.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f7f2">
+  <title>Sakura · 日语学习</title>
+  <style>
+    body{margin:0;background:#f7f7f2}
+    #boot{--rail:220px;min-height:100vh;padding-left:var(--rail);font:600 18px system-ui,sans-serif;color:#34674e}
+    #boot aside{position:fixed;inset:0 auto 0 0;width:var(--rail);background:#fff;border-right:1px solid #e1e5dc}
+    #boot b{display:flex;align-items:center;gap:10px;padding:20px}
+    #boot em{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#f4ddd9;font-style:normal}
+    #boot header{background:white;height:72px;display:flex;align-items:center;justify-content:space-between;padding:0 32px}
+    #boot header b{display:none}
+    #boot i{display:block;background:#e7ece5;height:15px;border-radius:6px;width:32%}
+    #boot aside i{margin:34px 22px;width:62%}
+    #boot main{margin:auto;max-width:1262px;padding:30px 34px}
+    #boot main>i:first-child{width:80px}
+    #boot main>i:nth-child(2){height:34px;width:min(250px,70%);margin:16px 0}
+    #boot section{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:30px}
+    #boot section i{width:auto;height:68px;border:1px solid #e1e5dc;border-radius:11px;background:white}
+    @media(max-width:700px){
+      #boot{--rail:0px}#boot aside,#boot header i:first-of-type{display:none}
+      #boot header{padding:0 12px;height:60px}#boot header b{display:flex;padding:0}
+      #boot main{padding:18px 12px}#boot section{grid-template-columns:1fr 1fr}
+      #boot section i{height:48px}
+    }
+  </style>
+</head>
+<body>
+    <div id="boot" role="status" aria-label="正在加载 Sakura">
+      <aside><b><em>桜</em>Sakura</b><i></i><i></i><i></i><i></i><i></i></aside>
+      <header><b><em>桜</em>Sakura</b><i></i><i></i></header>
+      <main><i></i><i></i><i></i><section><i></i><i></i><i></i><i></i><i></i></section></main>
+    </div>
+    <noscript>请启用 JavaScript 后使用 Sakura。</noscript>
+  <div id="app"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -4,14 +4,14 @@ import { paperMaterial, optionLayout } from '../utils/examPaper.js'
 import JapaneseText from './JapaneseText.vue'
 import MaterialContent from './MaterialContent.vue'
 defineProps({
-  item:Object, number:Object, selected:Number, disabled:Boolean, stream:Boolean,
+  item:Object, number:Object, selected:Number, disabled:Boolean, stream:Boolean, takingExam:Boolean,
   personal:Boolean, favorite:Boolean, favBusy:Boolean, materialVisible:{type:Boolean,default:true},
 })
 defineEmits(['choose','favorite'])
 </script>
 <template>
   <MaterialContent v-if="item.material && materialVisible" :material="paperMaterial(item.material,stream)"
-    :exam="stream" :reading="item.skill === 'reading' || item.type_code?.startsWith('reading_')" />
+    :exam="stream" :taking-exam="takingExam" :reading="item.skill === 'reading' || item.type_code?.startsWith('reading_')" />
   <div class="question-top">
     <strong lang="ja" class="paper-no" :class="{boxed:!number.listening}">{{ number.text }}</strong>
     <JapaneseText class="question-prompt" :item="item" :standalone="!stream && !item.group_id" />

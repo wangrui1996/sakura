@@ -1,6 +1,7 @@
 package question
 
 import (
+	"sakura/server/internal/permission"
 	p "sakura/server/internal/platform"
 	"strconv"
 	"strings"
@@ -18,11 +19,12 @@ func Register(a p.API) {
 	a.Route("GET /api/v1/questions/{id}", false, detail)
 	a.Route("GET /api/v1/questions/{id}/answer", false, answer)
 	a.Route("GET /api/v1/materials/{id}", false, material)
+	a.Route("GET /api/v1/materials/{id}/analysis", false, analysis)
 }
 
 // MaterialJSON 只返回作答前可见的材料；解析、原文和字幕由登录后的作答接口返回。
 const MaterialJSON = `jsonb_build_object(
- 'id', m.id, 'title', m.title, 'content', m.content,
+ 'id', m.id, 'has_analysis', exists(select from reading_analyses ra where ra.material_id=m.id), 'title', m.title, 'content', m.content,
  'media', coalesce((select jsonb_agg(jsonb_build_object(
   'asset_id', mm.asset_id, 'role', mm.role, 'start_ms', mm.start_ms, 'end_ms', mm.end_ms, 'duration_ms', (SELECT duration_ms FROM media_assets WHERE id=mm.asset_id)
  ) order by mm.position) from material_media mm where mm.material_id=m.id and mm.role<>'subtitle'), '[]'::jsonb)
@@ -129,4 +131,25 @@ func material(r p.Request) (any, error) {
 	}
 	return p.Object(r.Context(), r.DB, `select `+MaterialJSON+` from materials m
   where m.id=$1 and exists(select 1 from questions q where q.material_id=m.id and q.status='published')`, id)
+}
+
+func analysis(r p.Request) (any, error) {
+	id, err := r.ID("id")
+	if err != nil {
+		return nil, err
+	}
+	access, err := permission.For(r)
+	if err != nil {
+		return nil, err
+	}
+	if !access.Analysis {
+		return nil, p.Failure{Status: 403, Msg: "当前账号没有精读权限"}
+	}
+	return p.Object(r.Context(), r.DB, `select json_build_object('content',a.content)
+ from reading_analyses a where a.material_id=$1 and exists(
+ select from questions q join question_types t on t.code=q.type_code
+ where q.material_id=a.material_id and t.skill='reading' and q.status='published')
+ and not exists (
+ select from attempts e join attempt_items i on i.attempt_id=e.id join questions q on q.id=i.question_id
+ where e.user_id=$2 and e.mode in ('past_exam','mock_exam') and e.status='active' and q.material_id=a.material_id)`, id, r.User.ID)
 }

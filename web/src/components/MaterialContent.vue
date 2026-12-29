@@ -1,5 +1,7 @@
 <script setup>
 import { computed, defineComponent, h } from 'vue'
+import { access } from '../stores/access.js'
+import { useReadingAnalysis } from '../composables/useReadingAnalysis.js'
 import ReadingVoice from './ReadingVoice.vue'
 import { sentenceIndex } from '../utils/readingSentences.js'
 import MediaAsset from './MediaAsset.vue'
@@ -8,6 +10,7 @@ const props = defineProps({
   material: Object,
   reading: Boolean,
   exam: Boolean,
+  takingExam: Boolean,
   disabled: Boolean
 })
 
@@ -73,18 +76,29 @@ function renderNodes(nodes, index) {
   })
 }
 
+function htmlRow(text, index, analysis = false) {
+  const template = document.createElement('template')
+  template.innerHTML = text
+  const prose = analysis || !template.content.querySelector('table, section, h2, h3, h4, ul, ol, dl')
+  const nodes = renderNodes(template.content.childNodes, index)
+  index?.flush()
+  if (analysis) {
+    for (const node of nodes) if (node.tag === 'blockquote') node.attrs.lang = 'zh-CN'
+  }
+  return { nodes, html: true, prose, analysis }
+}
+
+const analysisId = computed(() => props.reading && !props.takingExam && props.material?.has_analysis
+  ? props.material.id : null)
+const { open, model, busy, error, toggle } = useReadingAnalysis(
+  analysisId, computed(() => access.analysis), text => [htmlRow(text, null, true)]
+)
+
 const documentModel = computed(() => {
   const index = props.reading ? sentenceIndex() : null
   const rows = blocks.value.map(block => {
     const text = plain(block)
-    if (isHtml(block)) {
-      const template = document.createElement('template')
-      template.innerHTML = text
-      const prose = !template.content.querySelector('table, section, h2, h3, h4, ul, ol, dl')
-      const nodes = renderNodes(template.content.childNodes, index)
-      index?.flush()
-      return { nodes, html: true, prose }
-    }
+    if (isHtml(block)) return htmlRow(text, index)
     const nodes = text.split(/【([0-9]+(?:-[a-z])?)】/i).map((value,i) => {
       if (i % 2) return { tag:'span', attrs:{ class:'blank' }, children:[value] }
       return index ? { parts:index.add(value) } : value
@@ -109,16 +123,24 @@ function draw(nodes, active) {
 const MaterialBody = defineComponent({
   props: { rows:Array, active:{type:Number,default:-1} },
   setup: props => () => props.rows.map(row => h('div',{
-    class:['material-text',{'material-html':row.html,'material-prose':row.prose}],lang:'ja'
+    class:['material-text',{'material-html':row.html,'material-prose':row.prose,'material-analysis':row.analysis}],lang:'ja'
   },draw(row.nodes,props.active)))
 })
 </script>
 
 <template>
-  <section v-if="material" class="material" :class="{ 'material-rich': rich }">
+  <section v-if="material" class="material" :class="{ 'material-rich': rich || open }">
     <h3 v-if="material.title && !rich" class="material-title" lang="ja">{{ material.title }}</h3>
-    <ReadingVoice v-if="reading && documentModel.sentences.length" :sentences="documentModel.sentences" v-slot="{active}">
-      <MaterialBody :rows="documentModel.rows" :active="active"/>
+    <ReadingVoice v-if="reading" :sentences="open ? [] : documentModel.sentences">
+      <template v-if="analysisId && access.analysis" #actions>
+        <small v-if="error" role="alert">{{ error }}</small>
+        <button type="button" class="analysis-toggle" :disabled="busy" :aria-busy="busy"
+          :aria-pressed="open" @click="toggle">{{ open ? '原文' : busy ? '加载中…' : '精读' }}</button>
+      </template>
+      <template #default="{ active }">
+        <div v-if="model" v-show="open" class="analysis-body"><MaterialBody :rows="model"/></div>
+        <MaterialBody v-if="!open" :rows="documentModel.rows" :active="active"/>
+      </template>
     </ReadingVoice>
     <MaterialBody v-else :rows="documentModel.rows"/>
 
@@ -154,4 +176,15 @@ const MaterialBody = defineComponent({
 .material-rich :deep(.material-html th){background:#f3f3f3;text-align:center}
 .material-rich :deep(.material-html td p){margin:0;text-indent:0}
 .material-rich :deep(.material-html :last-child){margin-bottom:0}
+.analysis-body{min-width:0}
+.analysis-toggle{margin-inline-start:auto;min-width:4.8em;justify-content:center}
+.analysis-toggle[aria-pressed=true]{border-color:var(--green);color:var(--green)}
+.material-rich :deep(.material-analysis blockquote){
+  margin:.4em 0 1.35em;padding:.7em 1em;border-inline-start:3px solid var(--green);
+  border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--green) 6%,transparent);
+  font:normal .9em/1.75 system-ui,sans-serif;text-align:start;color:var(--muted);
+}
+.material-rich :deep(.material-analysis blockquote strong){color:var(--green)}
+.material-rich :deep(.material-analysis blockquote :is(ul,ol)){margin:.25em 0 .7em;padding-inline-start:1.3em}
+.material-rich :deep(.material-analysis blockquote li + li){margin-top:.25em}
 </style>
