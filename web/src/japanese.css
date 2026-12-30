@@ -1,5 +1,5 @@
 :root{--mincho:"Yu Mincho","Hiragino Mincho ProN","Noto Serif CJK JP","Noto Serif JP","MS Mincho",serif;}
-:is(.exam-paper,.study-paper,.learning-detail,.learning-list,.review-row,.learning-unit-card,.page-heading) [lang="ja"]{font-family:var(--mincho);line-break:strict}
+:is(.exam-paper,.study-paper,.learning-detail,.learning-list,.review-row,.page-heading) [lang="ja"]{font-family:var(--mincho);line-break:strict}
 .question-panel .material{background:none;border:0;border-radius:0;padding:10px 0 16px;line-height:2;min-width:0}
 .question-panel .material-text{line-height:2.05;text-align:justify;line-break:strict}
 .question-panel .material-text .blank{display:inline-block;line-height:1.45;border:1px solid;padding:0 .45em;margin:0 .2em}

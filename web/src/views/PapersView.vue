@@ -1,4 +1,5 @@
 <script setup>
+import CatalogEntry from '../components/CatalogEntry.vue'
 import BenefitHint from '../components/BenefitHint.vue'
 
 import {access} from '../stores/access.js'
@@ -41,31 +42,22 @@ onMounted(load)
     <section v-for="[label,papers] in groups" :key="label">
       <h2>{{label}}</h2>
       <div :class="kind==='mock'?'card-grid':'panel'">
-        <article v-for="paper in papers" :key="paper.id" :class="kind==='mock'?'panel paper-card':'list-row'">
-          <div class="paper-info">
-            <small v-if="kind==='past'">{{paper.exam_month?paper.exam_month+' 月 · ':''}}{{paper.level}}</small>
-            <h3 lang="ja">{{paper.title}}</h3>
-            <small>{{paper.sections?.map(s=>s.title+' '+Math.ceil(s.seconds/60)+' 分钟').join(' · ')}}</small>
-          </div>
-          <div>
+        <CatalogEntry v-for="paper in papers" :key="paper.id" :card="kind==='mock'" :title="paper.title">
+          <template v-if="kind==='past'" #caption>{{paper.exam_month?paper.exam_month+' 月 · ':''}}{{paper.level}}</template>
+          {{paper.sections?.map(s=>s.title+' '+Math.ceil(s.seconds/60)+' 分钟').join(' · ')}}
+          <template #status>
             <span class="pill">{{paper.active?'进行中':paper.submitted?'已完成':'未开始'}}</span>
             <small v-if="paper.active">已答 {{paper.active.answered}} / {{paper.active.total}}</small>
             <small v-if="paper.submitted">最近{{paper.submitted.without_listening?'非听力':''}}正确率 {{percent(paper.submitted.correct,paper.submitted.total)}}</small>
-          </div>
-          <div class="links">
+          </template>
+          <template #actions>
             <RouterLink v-if="paper.active" class="primary button" :to="attemptPath(paper.active)">继续考试</RouterLink>
             <button v-else-if="paper.without_listening&&!paper.sections?.length" disabled>仅含听力题</button>
             <button v-else :class="paper.submitted?'secondary':'primary'" :disabled="busy" @click="start(paper)">{{paper.without_listening?'开始非听力部分':paper.submitted?'重新考试':'开始考试'}}</button>
             <RouterLink v-if="paper.submitted" :to="attemptPath(paper.submitted)">查看结果</RouterLink>
-          </div>
-        </article>
+          </template>
+        </CatalogEntry>
       </div>
     </section>
   </PageState>
 </template>
-<style scoped>
-.paper-info{flex:1 1 250px;min-width:0;overflow-wrap:anywhere}
-h3{font:600 20px/1.6 var(--mincho);margin:4px 0}
-.list-row,.links{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-@media(max-width:600px){.paper-info{flex-basis:100%}}
-</style>

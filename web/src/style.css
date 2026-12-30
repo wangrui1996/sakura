@@ -4,9 +4,9 @@
 /* 教材学习：复用既有色彩、面板和响应式布局。 */
 
 .learning-actions{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
-.learning-overview,.learning-unit-card{display:grid;align-content:start;gap:12px}
-.learning-overview h2,.learning-unit-card h2,.learning-overview p,.learning-unit-card p{margin:0;overflow-wrap:anywhere}
-.learning-overview progress,.learning-unit-card progress{height:9px}
+.learning-overview{display:grid;align-content:start;gap:12px}
+.learning-overview h2,.learning-overview p{margin:0;overflow-wrap:anywhere}
+.learning-overview progress{height:9px}
 .learning-detail{display:grid;gap:18px;overflow-wrap:anywhere}
 .learning-reading{font-size:18px;color:var(--muted)}
 .learning-content-section{border-top:1px solid var(--line);padding-top:17px}
