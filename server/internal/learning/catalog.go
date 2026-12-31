@@ -15,6 +15,9 @@ func Register(a p.API) {
 	a.Route("GET /api/v1/learning/units", false, units)
 	a.Route("GET /api/v1/learning/units/{id}", false, unitDetail)
 	a.Route("GET /api/v1/learning/units/{id}/items", false, unitItems)
+	a.Route("GET /api/v1/learning/units/{id}/item-details", false, unitItemDetails)
+	a.Route("GET /api/v1/vocabulary/{id}/questions", false, func(r p.Request) (any, error) { return itemQuestions(r, vocabulary) })
+	a.Route("GET /api/v1/grammar/{id}/questions", false, func(r p.Request) (any, error) { return itemQuestions(r, grammar) })
 	a.Route("GET /api/v1/learning/units/{id}/questions", false, unitQuestions)
 	a.Route("GET /api/v1/vocabulary/{id}", false, func(r p.Request) (any, error) { return itemDetail(r, vocabulary) })
 	a.Route("GET /api/v1/grammar/{id}", false, func(r p.Request) (any, error) { return itemDetail(r, grammar) })
@@ -46,10 +49,7 @@ func PracticeQueries(kind string) (levelSQL, questionSQL string) {
 			k = grammar
 		}
 		levelSQL = "select u.level from " + k.table + " i join learning_units u on u.id=i.unit_id where i.id=$1"
-		questionSQL = `from ` + k.skill + `_questions l join ` + k.table + ` i on i.id=l.` + k.key + `
-            join learning_units u on u.id=i.unit_id join questions q on q.id=l.question_id
-            join question_types t on t.code=q.type_code
-            where l.` + k.key + `=$1 and q.status='published' and q.level=u.level and t.skill=u.skill`
+		questionSQL = k.questionSource("l." + k.key + "=$1")
 	}
 	return
 }
@@ -71,13 +71,9 @@ func unitItems(r p.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var skill string
-	if err = r.DB.QueryRowContext(r.Context(), "select skill from learning_units where id=$1", id).Scan(&skill); err != nil {
+	k, err := unitKind(r, id)
+	if err != nil {
 		return nil, err
-	}
-	k := vocabulary
-	if skill == "grammar" {
-		k = grammar
 	}
 	if r.URL.Query().Has("question_id") {
 		return linkedItems(r, k, id)
@@ -123,21 +119,6 @@ func unitQuestions(r p.Request) (any, error) {
         select `+question.PublicColumns+`,exists(select from example_sources e where e.unit_id=u.id and e.question_id=q.id) as has_points,l.position,l.group_id,l.label as "group",l.instructions,l.item_no,u.skill
         from page l join questions q on q.id=l.question_id) x),'[]'::jsonb))
     from learning_units u where u.id=$1`, id, page.Offset, page.Limit)
-}
-
-func itemDetail(r p.Request, k itemKind) (any, error) {
-	id, err := r.ID("id")
-	if err != nil {
-		return nil, err
-	}
-	_, source := PracticeQueries(k.skill)
-	return p.Object(r.Context(), r.DB, `select to_jsonb(x) from (
-        select `+k.columns+`,u.level,u.skill,u.title as unit_title,i.content,
-        coalesce((select jsonb_agg(to_jsonb(e) order by e.position) from (
-            select `+question.PublicColumns+`,q.id as question_id,l.position `+source+`
-        ) e),'[]'::jsonb) as example_questions
-        from `+k.table+` i join learning_units u on u.id=i.unit_id where i.id=$1
-    ) x`, id)
 }
 
 func optionalUnitID(r p.Request) (any, error) {

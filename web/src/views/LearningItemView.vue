@@ -1,18 +1,23 @@
 <script setup>
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
-import {toast} from '../stores/feedback.js'
-import { useRoute,useRouter } from 'vue-router'
+import { useLearningSession, rememberPosition } from '../composables/useLearningSession.js'
+import { computed, ref, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '../api/client.js'
+import { useRoute,useRouter } from 'vue-router'
 import { auth } from '../stores/auth.js'
 import { learningNames, relatedNames, listValue, itemPath, unitPath, recentUnit, matchRelated } from '../utils/learning.js'
-import { getItem, myItems, useItemProgress, useLearningPractice } from '../composables/useLearning.js'
+import { useItemProgress, useLearningPractice } from '../composables/useLearning.js'
 import LearningActions from '../components/LearningActions.vue'
 import JapaneseText from '../components/JapaneseText.vue'
 import PaperFrame from '../components/PaperFrame.vue'
 import PageState from '../components/PageState.vue'
+const learning = useLearningSession()
 const route=useRoute(),skill=route.params.skill,id=Number(route.params.id)
-const item=ref(null),siblings=ref([]),loading=ref(true),error=ref('')
-const personal=computed(()=>!!auth.state.user), content=computed(()=>item.value?.content||{}), examples=computed(()=>listValue(content.value.examples)), related=computed(()=>listValue(content.value.related_words)), notes=computed(()=>listValue(content.value.notes)), connections=computed(()=>listValue(content.value.connections)), variants=computed(()=>listValue(content.value.variants)), questions=computed(()=>listValue(item.value?.example_questions))
+const session = shallowRef(learning.find(skill, id))
+const siblings = computed(() => session.value?.rows || [])
+const item = computed(() => session.value?.index.get(id))
+const detail = computed(() => session.value?.details.get(id))
+const loading = ref(!item.value), error = ref(''), detailError = ref('')
+const personal=computed(()=>!!auth.state.user), content=computed(()=>detail.value?.content||{}), examples=computed(()=>listValue(content.value.examples)), related=computed(()=>listValue(content.value.related_words)), notes=computed(()=>listValue(content.value.notes)), connections=computed(()=>listValue(content.value.connections)), variants=computed(()=>listValue(content.value.variants))
 const index=computed(()=>siblings.value.findIndex(r=>r.id===id)), previous=computed(()=>index.value>0?siblings.value[index.value-1]:null), next=computed(()=>index.value>=0?siblings.value[index.value+1]:null)
 const {busy:saveBusy,error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
 const router=useRouter()
@@ -41,29 +46,45 @@ const hasTranslations = computed(() => examples.value.some(example => example.zh
 const relatedLinks = computed(() => related.value.map(word => ({
   ...word, targetId:matchRelated(siblings.value,id,word)
 })))
-let seq=0
-async function load(){
-  const n=++seq
-  loading.value=true
-  error.value=''
-  try{
-    const detail=await getItem(skill,id)
-    if(n!==seq)return
-    const rows=await (personal.value
-      ? myItems(skill,{level:detail.level,unit_id:detail.unit_id})
-      : api.learningItems(detail.unit_id))
-    if(n!==seq)return
-    const progress=rows.find(r=>r.id===id)
-    item.value={...detail,is_learned:!!progress?.is_learned,is_favorite:!!progress?.is_favorite,learned_at:progress?.learned_at}
-    siblings.value=rows
-    recentUnit(auth.state.user?.id,detail.level,skill,detail.unit_id)
-    if(personal.value)api.remember(skill,id).catch(()=>toast('浏览位置同步失败'))
-  }catch(e){if(n===seq)error.value=e.message}
-  finally{if(n===seq)loading.value=false}
+const controller = new AbortController()
+async function supplement() {
+  detailError.value = ''
+  try { await learning.supplement(session.value, id) }
+  catch (e) { detailError.value = e.message }
 }
-async function toggle(field){const changed=await update(skill,item.value,field);if(changed)item.value={...item.value,...changed}}
+async function load() {
+  error.value = ''
+  const { signal } = controller
+  if (!item.value) {
+    loading.value = true
+    try {
+      const row = await api.itemDetail(skill, id, signal)
+      if (signal.aborted) return
+      session.value = learning.fromDirect(row)
+    } catch (e) {
+      if (!signal.aborted) error.value = e.message
+      return
+    } finally { loading.value = false }
+  }
+  const row = item.value
+  recentUnit(auth.state.user?.id, row.level, skill, row.unit_id)
+  rememberPosition(session.value, id)
+  if (!detail.value) supplement()
+  if (!session.value.direct) learning.prefetch(session.value)
+  else {
+    try {
+      const ready = await learning.open(row.unit_id)
+      if (signal.aborted) return
+      learning.prefetch(ready)
+    } catch (e) {
+      if (!signal.aborted) navigationError.value = e.message
+    }
+  }
+}
+const navigationError = ref('')
+function toggle(field) { return update(skill, item.value, field) }
 onMounted(()=>{load();window.addEventListener('keydown',keys)})
-onBeforeUnmount(()=>{seq++;window.removeEventListener('keydown',keys)})
+onBeforeUnmount(()=>{controller.abort();window.removeEventListener('keydown',keys)})
 </script>
 <template>
   <PageState :loading="loading" :error="error" @retry="load">
@@ -105,6 +126,8 @@ onBeforeUnmount(()=>{seq++;window.removeEventListener('keydown',keys)})
           <p v-if="meaning && content.explanation && content.explanation!==item.meaning" class="pre">{{content.explanation}}</p>
           <small class="keys">← → 翻页 · 空格切换释义 · Esc 返回<span v-if="personal"> · Enter 标记学习 · F 收藏</span></small>
         </header>
+        <p v-if="navigationError" class="error" role="alert">单元导航加载失败，{{ navigationError }}</p>
+        <PageState v-if="!detail" :loading="!detailError" :error="detailError" @retry="supplement" />
         <section v-if="skill==='vocabulary'&&(content.origin||variants.length)" class="learning-content-section"><p v-if="content.origin"><strong>原語　</strong>{{content.origin}}</p><p v-if="variants.length"><strong>別表記　</strong><span lang="ja">{{variants.join('／')}}</span></p></section>
         <section v-if="skill==='grammar'&&connections.length" class="learning-content-section"><h3 lang="ja">接続</h3><ul class="learning-connections" lang="ja"><li v-for="(line,i) in connections" :key="i">{{line}}</li></ul></section>
         <section v-if="examples.length" class="learning-content-section">
@@ -134,10 +157,10 @@ onBeforeUnmount(()=>{seq++;window.removeEventListener('keydown',keys)})
         </section>
         <section v-if="notes.length" class="learning-content-section note"><h3 lang="ja">注意</h3><ul class="learning-notes"><li v-for="(note,i) in notes" :key="i" class="pre">{{note}}</li></ul></section>
       </article>
-      <section v-if="questions.length" class="learning-content-section learning-overview">
+      <section v-if="detail?.question_count" class="learning-content-section learning-overview">
         <div class="entry-tools">
-          <strong>知识点例题 · {{questions.length}} 题</strong>
-          <button class="primary" :disabled="practiceBusy" @click="start(skill,item.id,item.level,questions)">
+          <strong>知识点例题 · {{detail?.question_count}} 题</strong>
+          <button class="primary" :disabled="practiceBusy" @click="start(skill,item.id,item.level)">
             {{practiceBusy?'正在创建…':'开始例题练习'}}
           </button>
         </div>

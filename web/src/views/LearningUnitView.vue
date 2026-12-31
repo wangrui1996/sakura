@@ -1,16 +1,19 @@
 <script setup>
+import { useLearningSession, warmUnit } from '../composables/useLearningSession.js'
 import { computed, nextTick, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
-import { api } from '../api/client.js'
 import { auth } from '../stores/auth.js'
 import { learningNames, itemPath, catalogPath } from '../utils/learning.js'
 import { useItemProgress, useLearningPractice } from '../composables/useLearning.js'
 import PageState from '../components/PageState.vue'
 import LearningPanel from '../components/LearningPanel.vue'
+const learning = useLearningSession()
 const route=useRoute(), id=Number(route.params.id)
-const unit=ref(null),rows=ref([]),loading=ref(true),error=ref('')
+const cached = learning.loaded(id)
+const unit = ref(cached?.unit), rows = ref(cached?.rows || [])
+const loading = ref(!cached), error = ref('')
 const personal=computed(()=>!!auth.state.user), learned=computed(()=>rows.value.filter(r=>r.is_learned).length)
-const resume=ref(null)
+const resume = ref(cached?.last ?? cached?.unit.last_item_id)
 const nextItem=computed(()=>rows.value.find(r=>r.id===resume.value)||rows.value.find(r=>!r.is_learned)||rows.value[0])
 const {busy:saveBusy,error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
 function jumpToPractice(){ document.getElementById('unit-practice')?.scrollIntoView({block:'center'}) }
@@ -20,17 +23,19 @@ async function load(){
   loading.value=true
   error.value=''
   try{
-    const [u,data]=await Promise.all([api.learningUnit(id),api.learningItems(id)])
+    const session = await learning.open(id)
     if(n!==seq)return
-    unit.value=u
-    rows.value=data
-    resume.value=u.last_item_id
+    unit.value = session.unit
+    rows.value = session.rows
+    resume.value = session.last ?? session.unit.last_item_id
+    warmUnit(session)
   }catch(e){if(n===seq)error.value=e.message}
   finally{if(n===seq)loading.value=false}
 }
-async function toggle(row,field){const changed=await update(unit.value.skill,row,field);if(changed)rows.value=rows.value.map(r=>r.id===changed.id?{...r,...changed}:r)}
+function toggle(row, field) { return update(unit.value.skill, row, field) }
 onMounted(async () => {
-  await load()
+  if (cached) warmUnit(cached)
+  else await load()
   if (route.hash === '#unit-practice') {
     await nextTick()
     jumpToPractice()
