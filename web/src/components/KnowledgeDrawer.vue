@@ -21,7 +21,7 @@ async function load(){
   finally{loading.value=false}
 }
 async function toggle(point,field){
-  const next=await update(skill,point,field)
+  const next=await update(skill,{ ...point, level },field)
   if(next)Object.assign(point,next)
 }
 let previous

@@ -26,3 +26,10 @@ export function unitGroups(rows, selected, state) {
     return { index, label: first === last ? '第 ' + first + ' 单元' : '第 ' + first + '–' + last + ' 单元', units }
   })
 }
+
+export function predictUnit(rows, recent) {
+  const available = rows.filter(row => row.item_count > 0)
+  return available.find(row => row.id === recent) ??
+    available.find(row => row.learned_count > 0 && !row.is_completed) ??
+    available.find(row => !row.is_completed) ?? available[0]
+}

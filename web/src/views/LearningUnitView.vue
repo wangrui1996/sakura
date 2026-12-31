@@ -1,5 +1,7 @@
 <script setup>
-import { useLearningSession, warmUnit } from '../composables/useLearningSession.js'
+<script setup>
+import { useNextLayer } from '../prefetch/index.js'
+import { useLearningSession } from '../composables/useLearningSession.js'
 import { computed, nextTick, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { auth } from '../stores/auth.js'
@@ -17,6 +19,14 @@ const resume = ref(cached?.last ?? cached?.unit.last_item_id)
 const nextItem=computed(()=>rows.value.find(r=>r.id===resume.value)||rows.value.find(r=>!r.is_learned)||rows.value[0])
 const {busy:saveBusy,error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
 function jumpToPractice(){ document.getElementById('unit-practice')?.scrollIntoView({block:'center'}) }
+useNextLayer(() => !!unit.value && !loading.value, (queue, page) => {
+  const session = learning.loaded(id)
+  if (!session) return
+  page('learning-item')
+  queue.add('details', signal => learning.prefetch(session, signal),
+    to => to.name === 'learning-item' && to.params.skill === session.skill &&
+      session.index.has(Number(to.params.id)))
+})
 let seq=0
 async function load(){
   const n=++seq
@@ -28,14 +38,12 @@ async function load(){
     unit.value = session.unit
     rows.value = session.rows
     resume.value = session.last ?? session.unit.last_item_id
-    warmUnit(session)
   }catch(e){if(n===seq)error.value=e.message}
   finally{if(n===seq)loading.value=false}
 }
 function toggle(row, field) { return update(unit.value.skill, row, field) }
 onMounted(async () => {
-  if (cached) warmUnit(cached)
-  else await load()
+  if (!cached) await load()
   if (route.hash === '#unit-practice') {
     await nextTick()
     jumpToPractice()

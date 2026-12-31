@@ -3,12 +3,60 @@ import { reactive, shallowReactive } from 'vue'
 // A single active unit. Rows are shared by the list and detail views.
 // Supplementary content never owns progress fields or full practice questions.
 export function createLearningSession(api) {
-  let current, collection
+  let current, collection, prepared
   function discard() {
     current?.controller.abort()
     current = undefined
   }
+  function dropPrepared() {
+    prepared?.controller.abort()
+    prepared = undefined
+  }
+  // Reuse the last list when returning to its parent. Keep at most one
+  // candidate and cancel any unfinished detail work.
+  function park() {
+    const session = current
+    clear()
+    if (!session?.unit || session.expires <= Date.now()) return
+    const unit = { ...session.unit, last_item_id: session.last ?? session.unit.last_item_id }
+    prepared = {
+      id: session.id, controller: new AbortController(), expires: session.expires,
+      promise: Promise.resolve([unit, session.rows])
+    }
+  }
+  function readUnit(id, signal) {
+    return Promise.all([api.learningUnit(id, signal), api.learningItems(id, {}, signal)])
+  }
+  function prepare(id, signal) {
+    if (prepared?.id === id && prepared.expires > Date.now()) return prepared.promise
+    dropPrepared()
+    const controller = new AbortController()
+    const entry = { id, controller, expires: Date.now() + 60000 }
+    prepared = entry
+    const combined = AbortSignal.any([controller.signal, signal, AbortSignal.timeout(15000)])
+    entry.promise = readUnit(id, combined).catch(error => {
+      controller.abort()
+      if (prepared === entry) prepared = undefined
+      throw error
+    })
+    return entry.promise
+  }
+  function acquire(id, signal) {
+    if (prepared?.id !== id || prepared.expires <= Date.now()) {
+      dropPrepared()
+      return readUnit(id, signal)
+    }
+    const entry = prepared
+    prepared = undefined
+    const cancel = () => entry.controller.abort()
+    signal.addEventListener('abort', cancel, { once: true })
+    return entry.promise.catch(error => {
+      if (signal.aborted) throw error
+      return readUnit(id, signal)
+    }).finally(() => signal.removeEventListener('abort', cancel))
+  }
   function clear() {
+    dropPrepared()
     discard()
     collection = undefined
   }
@@ -31,8 +79,9 @@ export function createLearningSession(api) {
     const session = select(id)
     if (!session.ready) {
       const { signal } = session.controller
-      session.ready = Promise.all([api.learningUnit(id, signal), api.learningItems(id, {}, signal)])
+      session.ready = acquire(id, signal)
         .then(([unit, rows]) => {
+          session.expires = Date.now() + 60000
           session.unit = unit
           session.skill = unit.skill
           seed(session, rows)
@@ -45,9 +94,11 @@ export function createLearningSession(api) {
     }
     return session.ready
   }
-  function prefetch(session) {
+  function prefetch(session, signal) {
     if (current !== session || session.batch || !session.rows.length) return
-    session.batch = api.unitDetails(session.id, session.controller.signal).then(rows => {
+    const signals = [session.controller.signal, AbortSignal.timeout(15000)]
+    if (signal) signals.push(signal)
+    session.batch = api.unitDetails(session.id, AbortSignal.any(signals)).then(rows => {
       if (current !== session) return
       for (const row of rows) {
         if (session.index.has(row.id)) session.details.set(row.id, row)
@@ -107,5 +158,5 @@ export function createLearningSession(api) {
   function loaded(id) {
     return current?.id === id && current.unit ? current : undefined
   }
-  return { clear, loaded, open, prefetch, find, supplement, fromDirect, collect, progressTarget }
+  return { clear, park, prepare, dropPrepared, loaded, open, prefetch, find, supplement, fromDirect, collect, progressTarget }
 }

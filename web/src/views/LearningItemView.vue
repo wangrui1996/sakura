@@ -70,12 +70,9 @@ async function load() {
   recentUnit(auth.state.user?.id, row.level, skill, row.unit_id)
   rememberPosition(session.value, id)
   if (!detail.value) supplement()
-  if (!session.value.direct) learning.prefetch(session.value)
-  else {
+  if (session.value.direct) {
     try {
-      const ready = await learning.open(row.unit_id)
-      if (signal.aborted) return
-      learning.prefetch(ready)
+      await learning.open(row.unit_id)
     } catch (e) {
       if (!signal.aborted) navigationError.value = e.message
     }

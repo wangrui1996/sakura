@@ -1,4 +1,6 @@
 <script setup>
+import { papers as defaultPapers } from '../stores/entryData.js'
+import { useNextLayer } from '../prefetch/index.js'
 import CatalogEntry from '../components/CatalogEntry.vue'
 import BenefitHint from '../components/BenefitHint.vue'
 
@@ -14,6 +16,9 @@ import { guest } from '../utils/guestAttempt.js'
 import PageState from '../components/PageState.vue'
 const route=useRoute(), router=useRouter(), kind=computed(()=>route.params.kind), title=computed(()=>kind.value==='mock'?'模拟考试':'历年真题')
 const year=ref(''), month=ref(''), rows=ref([]), loading=ref(true), error=ref(''), actionError=ref(''), busy=ref(false)
+useNextLayer(() => !loading.value && !error.value && rows.value.length > 0, (_, page) => {
+  page(auth.state.user ? 'attempt' : 'guest-practice')
+})
 let seq=0
 const groups=computed(()=>{
   const map=new Map()
@@ -28,7 +33,9 @@ async function load(){
   const n=++seq
   loading.value=true; error.value=''
   try{
-    const papers=await api.papers({level:auth.level,kind:kind.value,year:year.value,month:month.value})
+    const papers = year.value || month.value
+      ? await api.papers({level:auth.level,kind:kind.value,year:year.value,month:month.value})
+      : await defaultPapers(auth.level, kind.value)
     if(n===seq)rows.value=papers
   }catch(e){if(n===seq)error.value=e.message}
   finally{if(n===seq)loading.value=false}

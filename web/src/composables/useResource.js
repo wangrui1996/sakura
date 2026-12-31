@@ -1,27 +1,100 @@
 import { onBeforeUnmount, onMounted, shallowReactive } from 'vue'
 
-// 一个区块一份状态。切换用户、等级或页面时终止旧请求。
-export function useResource(load, initial, label) {
-  let controller
-  const state = shallowReactive({ data: initial, loading: true, error: '', label, retry })
-  async function retry() {
-    controller?.abort()
-    const current = controller = new AbortController()
-    const signal = AbortSignal.any([current.signal, AbortSignal.timeout(15000)])
-    state.loading = true
-    state.error = ''
-    try {
-      const data = await load(signal)
-      if (!current.signal.aborted) state.data = data
-    } catch (error) {
-      if (!current.signal.aborted) {
-        state.error = label + (signal.aborted ? '加载超时' : '加载失败') + '，请重试。'
-      }
-    } finally {
-      if (!current.signal.aborted) state.loading = false
-    }
+// One request can hydrate several sections. Each section expires and retries
+// independently. A mounted consumer never needs to discard usable data.
+export function createResources(definitions, fetchGroup, ttl = 60000) {
+  const entries = new Map()
+  const resources = {}
+  const requests = new Set()
+  const visible = new Set()
+  let disposed = false
+
+  for (const [key, [label, initial, select = result => result[key]]] of Object.entries(definitions)) {
+    const state = shallowReactive({
+      data: initial, loading: true, error: '', label,
+      retry: () => refresh([key], true)
+    })
+    entries.set(key, { state, select, expires: 0, ready: false, version: 0 })
+    resources[key] = state
   }
-  onMounted(retry)
-  onBeforeUnmount(() => controller?.abort())
-  return state
+
+  async function refresh(keys = [...entries.keys()], force = false, background) {
+    if (disposed) return
+    const selected = keys.filter(key => {
+      const entry = entries.get(key)
+      return !entry.pending && (force || entry.expires <= Date.now())
+    })
+    if (!selected.length) return
+    const controller = new AbortController()
+    requests.add(controller)
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000), ...(background ? [background] : [])])
+    for (const key of selected) {
+      const entry = entries.get(key)
+      entry.pending = { version: entry.version }
+      entry.state.loading = !entry.ready
+      entry.state.error = ''
+    }
+    let result
+    try {
+      result = await fetchGroup(selected, signal)
+    } catch {
+      // Preserve previous values on transient failures. Cold sections get a retry.
+    } finally {
+      requests.delete(controller)
+    }
+    if (disposed) return
+    const changed = []
+    for (const key of selected) {
+      const entry = entries.get(key)
+      const { state, pending } = entry
+      entry.pending = null
+      if (pending.version !== entry.version || (background && (!result || signal.aborted))) {
+        changed.push(key)
+        continue
+      }
+      if (result && !result.errors?.[key]) {
+        state.data = entry.select(result)
+        entry.ready = true
+        entry.expires = Date.now() + ttl
+      } else if (!entry.ready) {
+        state.error = state.label + (signal.aborted ? '加载超时' : '加载失败') + '，请重试。'
+      }
+      state.loading = false
+    }
+    if (changed.length) void refresh(changed.filter(key => visible.has(key)))
+  }
+
+  function invalidate(keys = [...entries.keys()]) {
+    for (const key of keys) {
+      const entry = entries.get(key)
+      entry.version++
+      entry.expires = 0
+    }
+    void refresh(keys.filter(key => visible.has(key)))
+  }
+  function update(key, transform) {
+    const entry = entries.get(key)
+    // A read crossing a write may already include the change. Reconcile instead
+    // of allowing an older response to overwrite a successful local mutation.
+    if (entry.pending) invalidate([key])
+    if (entry.ready) entry.state.data = transform(entry.state.data)
+  }
+  function use(keys = [...entries.keys()]) {
+    const check = () => { if (!document.hidden) void refresh(keys) }
+    onMounted(() => {
+      keys.forEach(key => visible.add(key))
+      void refresh(keys)
+      document.addEventListener('visibilitychange', check)
+    })
+    onBeforeUnmount(() => {
+      keys.forEach(key => visible.delete(key))
+      document.removeEventListener('visibilitychange', check)
+    })
+    return resources
+  }
+  function dispose() {
+    disposed = true
+    for (const request of requests) request.abort()
+  }
+  return { resources, refresh, invalidate, update, use, dispose }
 }

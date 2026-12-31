@@ -1,4 +1,5 @@
 <script setup>
+import { installPageData } from './stores/pageData.js'
 import Notice from './components/Notice.vue'
 import FeedbackHost from './components/FeedbackHost.vue'
 import { computed, ref, provide, watch, onBeforeUnmount } from 'vue'
@@ -8,6 +9,7 @@ import { compact, setCompact } from './stores/navigation.js'
 import Sidebar from './components/Sidebar.vue'
 import NavIcon from './components/NavIcon.vue'
 import LevelSelect from './components/LevelSelect.vue'
+installPageData()
 const route=useRoute(), router=useRouter(), error=ref('')
 const media=window.matchMedia('(max-width:700px)')
 const mobile=ref(media.matches), inExam=ref(false), drawer=ref(false)

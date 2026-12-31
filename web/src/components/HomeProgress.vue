@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, watchEffect } from 'vue'
 import { useDashboard } from '../stores/dashboard.js'
 import { attemptPath } from '../utils/navigation.js'
 import { percent, dateText } from '../utils/domain.js'
@@ -10,6 +10,10 @@ import AbilityBars from './AbilityBars.vue'
 
 const props = defineProps({ level: { type: String, required: true } })
 const { learning, positions, summary, mistakes, history, abilities } = useDashboard(props.level)
+const emit = defineEmits(['ready'])
+watchEffect(() => {
+  if (![learning, positions, summary, mistakes, history, abilities].some(section => section.loading)) emit('ready')
+})
 const active = computed(() => history.data.active)
 </script>
 

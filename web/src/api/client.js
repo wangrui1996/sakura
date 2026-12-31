@@ -1,5 +1,7 @@
 const PREFIX = `${import.meta.env?.BASE_URL || '/'}api/v1`
 let sessionVersion = () => 0
+let notifyWrite = () => {}
+export function onWrite(fn) { notifyWrite = fn }
 let unauthorized = () => {}
 export function configureAuth(getVersion, onUnauthorized) { sessionVersion = getVersion; unauthorized = onUnauthorized }
 export class ApiError extends Error { constructor(message, status = 0) { super(message); this.name = 'ApiError'; this.status = status } }
@@ -18,6 +20,7 @@ export async function request(path, { method = 'GET', body, signal, handle401 = 
     if (response.status === 401 && handle401 && version === sessionVersion()) unauthorized()
     throw new ApiError(message, response.status)
   }
+  if (method !== 'GET' && method !== 'HEAD' && version === sessionVersion()) notifyWrite(path)
   if (blob) return response.blob()
   try { return await response.json() } catch { throw new ApiError('服务器返回的不是有效 JSON，请检查代理配置', response.status) }
 }
@@ -36,19 +39,19 @@ export const api = {
   bootstrap: () => request('/bootstrap', { signal: AbortSignal.timeout(10000) }),
   dashboard: (sections, signal) => request('/me/dashboard' + query({ sections }), { signal }),
   setLevel: level => request('/me/target-level', { method: 'PATCH', body: { target_level: level } }),
-  preferences: () => request('/me/practice'),
+  preferences: signal => request('/me/practice', { signal }),
   batch: (body, level, personal, signal) => request(personal?'/me/practice':'/practice'+query({level}), {method:'POST',body,signal}),
   retry: (id,item,option_id) => request(`/attempts/${id}/items/${item}/retry`, {method:'POST',body:{option_id}}),
   endPractice: id => request(`/attempts/${id}/end`, {method:'POST'}),
-  types: level => request('/question-types' + query({ level })),
+  types: (level, signal) => request('/question-types' + query({ level }), { signal }),
   questions: filters => request('/questions' + query(filters)),
   question: id => request(`/questions/${id}`),
   questionAnswer: id => request(`/questions/${id}/answer`),
   analysis: (id, signal) => request(`/materials/${id}/analysis`, { signal }),
   material: id => request(`/materials/${id}`),
   paper: (id, page) => request(`/papers/${id}` + query(page)),
-  papers: filters => request('/papers' + query(filters)),
-  learningUnits: filters => request('/learning/units' + query(filters)),
+  papers: (filters, signal) => request('/papers' + query(filters), { signal }),
+  learningUnits: (filters, signal) => request('/learning/units' + query(filters), { signal }),
   learningUnit: (id, signal) => request(`/learning/units/${id}`, { signal }),
   learningItems: (id, filters, signal) => request(`/learning/units/${id}/items` + query(filters), { signal }),
   unitDetails: (id, signal) => request(`/learning/units/${id}/item-details`, { signal }),
@@ -58,7 +61,7 @@ export const api = {
   unitQuestions: (id,page) => request(`/learning/units/${id}/questions`+query(page)),
   patchVocabulary: (id, body) => request(`/me/vocabulary/${id}`, { method: 'PATCH', body }),
   patchGrammar: (id, body) => request(`/me/grammar/${id}`, { method: 'PATCH', body }),
-  learningProgress: filters => request('/me/learning/units' + query(filters)),
+  learningProgress: (filters, signal) => request('/me/learning/units' + query(filters), { signal }),
   learningStatistics: (filters, signal) => request('/me/learning/statistics' + query(filters), { signal }),
   start: body => request('/attempts', { method: 'POST', body }),
   attempt: (id, page) => request(`/attempts/${id}` + query(page)),

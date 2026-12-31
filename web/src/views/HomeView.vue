@@ -1,5 +1,7 @@
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useNextLayer } from '../prefetch/index.js'
+import { homeLayer } from '../utils/idlePages.js'
 import { useRouter } from 'vue-router'
 import { auth } from '../stores/auth.js'
 import { homeCards } from '../utils/navigation.js'
@@ -12,6 +14,9 @@ const publicCards = homeCards.filter(c => !c.to.startsWith('/review'))
 const cards = computed(() => session.user
   ? publicCards.concat(homeCards.filter(c => c.to === '/review/mistakes'))
   : publicCards)
+const dashboardReady = ref(false)
+useNextLayer(() => session.ready && !session.error && session.user?.role !== 'admin' &&
+  (!session.user || dashboardReady.value), (queue, page) => homeLayer(queue, page, auth.level, !!session.user))
 async function restore() {
   await auth.init(true)
   if (session.user?.role === 'admin' && router.currentRoute.value.name === 'home') {
@@ -39,7 +44,7 @@ onMounted(() => { if (!session.ready) restore() })
   <div v-else-if="auth.restoring" class="metric-grid" aria-hidden="true">
     <div v-for="n in 4" :key="n" class="panel waiting"/>
   </div>
-  <HomeProgress v-else-if="session.user && session.user.role !== 'admin'" :level="auth.level"/>
+  <HomeProgress @ready="dashboardReady = true" v-else-if="session.user && session.user.role !== 'admin'" :level="auth.level"/>
   <section v-else-if="!session.user" class="panel list-toolbar">
     游客可直接学习和练习，登录后可同步进度。
     <RouterLink class="primary button" to="/login">登录</RouterLink>

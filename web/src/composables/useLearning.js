@@ -1,3 +1,4 @@
+import { applyProgress } from '../stores/learningCatalog.js'
 import { learning } from './useLearningSession.js'
 import { toast } from '../stores/feedback.js'
 import { ref, onBeforeUnmount } from 'vue'
@@ -45,8 +46,11 @@ export function useItemProgress() {
     if (!auth.state.user || busy.value !== null) return null
     busy.value = row.id; error.value = ''
     try {
+      const user = auth.state.user
       const sync = learning.progressTarget(skill, row.id)
       const updated = await patchItem(skill, row.id, { [field]: !row[field] })
+      if (user !== auth.state.user) return null
+      applyProgress(skill, row, updated, auth.level)
       sync(updated)
       if (!disposed) {
         toast(field==='is_learned'?(updated.is_learned?'已标记学习':'已取消学习标记'):(updated.is_favorite?'已收藏':'已取消收藏'))

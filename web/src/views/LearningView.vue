@@ -1,21 +1,23 @@
 <script setup>
+import { useUnitPrediction } from '../prefetch/units.js'
 import CatalogEntry from '../components/CatalogEntry.vue'
 import { unitState, unitTitle, unitGroups } from '../utils/unitCatalog.js'
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, toRefs } from 'vue'
 import { useRoute } from 'vue-router'
-import { api } from '../api/client.js'
+import { useLearningCatalog } from '../stores/learningCatalog.js'
 import { auth } from '../stores/auth.js'
 import { learningNames, unitPath, learningLevel, recentUnit } from '../utils/learning.js'
 import PageState from '../components/PageState.vue'
 const route=useRoute(), skill=route.params.skill, level=learningLevel(route.query.level,auth.level)
-const rows=ref([]),loading=ref(true),error=ref('')
 const personal=computed(()=>!!auth.state.user)
+const { data: rows, loading, error, retry: load } = toRefs(useLearningCatalog(level, skill, personal.value))
 const total=computed(()=>rows.value.reduce((sum,u)=>sum+Number(u.item_count||0),0))
 const learned=computed(()=>rows.value.reduce((sum,u)=>sum+Number(u.learned_count||0),0))
 const recent = computed(()=>{
   const last=rows.value.filter(row=>row.viewed_at).sort((a,b)=>Date.parse(b.viewed_at)-Date.parse(a.viewed_at))[0]
   return last?.id || recentUnit(auth.state.user?.id,level,skill)
 })
+const { hover, leave } = useUnitPrediction(rows, recent)
 const selected = ref(''), state = ref('')
 const groups = computed(() => unitGroups(rows.value, selected.value, state.value))
 const lastUnit = computed(() => rows.value.find(unit => unit.id === recent.value))
@@ -26,20 +28,6 @@ function reset() {
 function progress(unit) {
   return unit.item_count ? Math.min(100, Math.floor(100 * (unit.learned_count || 0) / unit.item_count)) : 0
 }
-let seq=0
-async function load(){
-  const n=++seq
-  loading.value=true
-  error.value=''
-  try{
-    const filters={level,skill}
-    const data=await (personal.value?api.learningProgress(filters):api.learningUnits(filters))
-    if(n===seq)rows.value=data
-  }catch(e){if(n===seq)error.value=e.message}
-  finally{if(n===seq)loading.value=false}
-}
-onMounted(load)
-onBeforeUnmount(()=>seq++)
 </script>
 <template>
   <div class="page-heading">
@@ -83,7 +71,8 @@ onBeforeUnmount(()=>seq++)
     <section v-for="group in groups" :key="group.index">
       <h2 v-if="group.units.length > 1 || groups.length > 1">{{ group.label }}</h2>
       <div class="panel">
-        <CatalogEntry v-for="unit in group.units" :key="unit.id" :title="unitTitle(unit)">
+        <CatalogEntry v-for="unit in group.units" :key="unit.id" :title="unitTitle(unit)"
+          @mouseenter="hover(unit.id)" @mouseleave="leave" @focusin="hover(unit.id)" @focusout="leave">
           <template #caption>
             {{ level }} · {{ skill === 'grammar' ? '语法' : '词汇' }}
             <strong v-if="unit.id === recent"> · 最近浏览</strong>

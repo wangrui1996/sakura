@@ -1,3 +1,4 @@
+import { applyPosition } from '../stores/learningCatalog.js'
 import { watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { api } from '../api/client.js'
@@ -11,17 +12,10 @@ watch([() => auth.state.user?.id, () => auth.level], learning.clear, { flush: 's
 
 export function useLearningSession() {
   onBeforeRouteLeave(to => {
-    if (!destinations.has(to.name)) learning.clear()
+    if (to.name === 'learning') learning.park()
+    else if (!destinations.has(to.name)) learning.clear()
   })
   return learning
-}
-
-// Give the list its first paint before downloading additional data and code.
-export function warmUnit(session) {
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    learning.prefetch(session)
-    if (!session.controller.signal.aborted) import('../views/LearningItemView.vue').catch(() => {})
-  }))
 }
 
 // Serialize location writes and collapse intermediate flips while a save is pending.
@@ -36,7 +30,11 @@ export async function rememberPosition(session, id) {
     while (session.queued && user === auth.state.user) {
       const next = session.queued
       session.queued = null
-      try { await api.remember(session.skill, next) }
+      try {
+        const row = session.index.get(next)
+        await api.remember(session.skill, next)
+        if (row && user === auth.state.user) applyPosition(session.skill, row, auth.level)
+      }
       catch { if (!session.queued && user === auth.state.user) toast('浏览位置同步失败') }
     }
   } finally {

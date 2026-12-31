@@ -1,3 +1,4 @@
+import * as options from '../stores/entryData.js'
 import { practiceRow, usePracticeAnswer } from './usePracticeAnswer.js'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -30,7 +31,7 @@ export function usePractice(){
         id=Number(route.query.round)
       }
       if(specialized){
-        if(personal) stored=(await api.preferences()).map(row=>row.settings)
+        if(personal) stored=(await options.preferences(level)).map(row=>row.settings)
         else {
           try{const data=JSON.parse(localStorage.getItem(key));if(Array.isArray(data))stored=data.filter(f=>f&&Object.hasOwn(skills,f.skill))}catch{}
         }
@@ -43,7 +44,8 @@ export function usePractice(){
         filter.value=practiceSettings({...saved,...route.query},personal,mode)
       }
       const f=filter.value
-      types.value=(await api.types(level)).filter(t=>!f.skill || t.skill===f.skill)
+      types.value=(await options.types(level)).filter(t=>!f.skill || t.skill===f.skill)
+      if(controller.signal.aborted)return
       if(!types.value.some(t=>t.code===f.type_code)) f.type_code=''
       ready.value=true
     }catch(e){error.value=e.message}
