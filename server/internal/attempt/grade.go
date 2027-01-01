@@ -5,10 +5,6 @@ import (
 	p "sakura/server/internal/platform"
 )
 
-func locked(r p.Request, tx *sql.Tx, id int64) (mode, status string, err error) {
-	err = tx.QueryRowContext(r.Context(), "select mode,status from attempts where id=$1 and user_id=$2 for update", id, r.User.ID).Scan(&mode, &status)
-	return
-}
 func grade(r p.Request, tx *sql.Tx, attemptID int64, itemID any) error {
 	_, err := tx.ExecContext(r.Context(), `with graded as (
  update attempt_items i set result=case when i.selected_option_id is null then 'unanswered' when i.selected_option_id=i.correct_option_id then 'correct' else 'wrong' end
@@ -28,12 +24,18 @@ func answer(r p.Request) (any, error) {
 		return nil, e
 	}
 	var b struct {
-		Option int64 `json:"option_id"`
+		Option   *int64 `json:"option_id"`
+		Expected *int64 `json:"expected_option_id"`
 	}
 	if e = r.Decode(&b); e != nil {
 		return nil, e
 	}
+	if b.Option == nil {
+		return nil, p.Bad("请选择答案")
+	}
+	option := *b.Option
 	var result sql.NullString
+	delta := 0
 	e = r.Tx(func(tx *sql.Tx) error {
 		mode, status, e := locked(r, tx, id)
 		if e != nil {
@@ -56,24 +58,34 @@ func answer(r p.Request) (any, error) {
 		var valid bool
 		var previous sql.NullInt64
 		e = tx.QueryRowContext(r.Context(), `select $3=any(i.option_order),i.selected_option_id,i.result
- from attempt_items i where i.attempt_id=$1 and i.id=$2`, id, item, b.Option).Scan(&valid, &previous, &result)
+ from attempt_items i where i.attempt_id=$1 and i.id=$2`, id, item, option).Scan(&valid, &previous, &result)
 		if e != nil {
 			return e
 		}
-		if !valid {
+		if !valid && !(exam(mode) && option == 0) {
 			return p.Bad("选项不属于本题")
 		}
-		if previous.Valid && previous.Int64 == b.Option {
+		if previous.Valid && previous.Int64 == option {
 			return nil
+		}
+		// The attempt lock serializes answers with section changes. Zero means unanswered.
+		if exam(mode) && b.Expected != nil && previous.Int64 != *b.Expected {
+			return p.Conflict("答案已在其他页面更改，请核对后重新选择")
 		}
 		if status != "active" || result.Valid {
 			return p.Conflict("本题已锁定")
 		}
-		_, e = tx.ExecContext(r.Context(), "update attempt_items set selected_option_id=$1,answered_at=now() where id=$2", b.Option, item)
+		_, e = tx.ExecContext(r.Context(), "update attempt_items set selected_option_id=nullif($1::bigint,0),answered_at=case when $1::bigint=0 then null else now() end where id=$2", option, item)
 		if e != nil {
 			return e
 		}
 		if exam(mode) {
+			if !previous.Valid && option != 0 {
+				delta = 1
+			}
+			if previous.Valid && option == 0 {
+				delta = -1
+			}
 			return nil
 		}
 		if e = grade(r, tx, id, item); e != nil {
@@ -88,10 +100,17 @@ func answer(r p.Request) (any, error) {
 		return e
 	})
 	if e == nil && result.Valid {
-		return p.Object(r.Context(), r.DB, `select jsonb_build_object('result',i.result,'correct_option_id',i.correct_option_id,'explanation',q.explanation,'transcript',m.transcript)
+		return p.Object(r.Context(), r.DB, `select jsonb_build_object(
+ 'result',i.result,'correct_option_id',i.correct_option_id,
+ 'explanation',q.explanation,'transcript',m.transcript,
+ 'subtitles',coalesce((select jsonb_agg(jsonb_build_object(
+    'asset_id',mm.asset_id,'role',mm.role,'start_ms',mm.start_ms,
+    'end_ms',mm.end_ms,'duration_ms',a.duration_ms) order by mm.position)
+    from material_media mm join media_assets a on a.id=mm.asset_id
+    where mm.material_id=m.id and mm.role='subtitle'),'[]'::jsonb))
  from attempt_items i join questions q on q.id=i.question_id left join materials m on m.id=q.material_id where i.id=$1`, item)
 	}
-	return map[string]any{"result": nil}, e
+	return map[string]any{"result": nil, "answered_delta": delta}, e
 }
 func submit(r p.Request) (any, error) {
 	id, e := r.ID("id")
@@ -121,7 +140,7 @@ func finish(r p.Request, tx *sql.Tx, id int64) error {
 	if e := grade(r, tx, id, nil); e != nil {
 		return e
 	}
-	_, e := tx.ExecContext(r.Context(), "update attempts set status='submitted',submitted_at=clock_timestamp() where id=$1", id)
+	_, e := tx.ExecContext(r.Context(), "update attempts set status='submitted',exam_key_hash=null,submitted_at=clock_timestamp() where id=$1", id)
 	return e
 }
 

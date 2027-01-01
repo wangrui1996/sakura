@@ -49,7 +49,7 @@ func run() error {
 	if dataSourceName == "" {
 		return fmt.Errorf("请设置 DATABASE_URL，或从项目根目录使用 docker compose up --build")
 	}
-	dataBase, e := sql.Open("pgx", dataSourceName)
+	dataBase, e := p.OpenDatabase(dataSourceName)
 	if e != nil {
 		return e
 	}

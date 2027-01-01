@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, watch } from 'vue'
-import { stateOptions, filterItems } from '../utils/learning.js'
+import PageState from './PageState.vue'
+import { filterItems } from '../utils/learning.js'
 import LearningItemList from './LearningItemList.vue'
 import { useListMemory } from '../composables/useListMemory.js'
 import { auth } from '../stores/auth.js'
@@ -11,11 +12,11 @@ const props = defineProps({
   rows: { type: Array, required: true },
   skill: { type: String, required: true },
   title: String, back: String, error: String,
-  personal: Boolean, busy: { default: null }, showUnit: Boolean,
-  initialState: { type: String, default: 'all' }
+  personal: Boolean, showUnit: Boolean,
+  counts:Object, loading:Boolean, loadError:String
 })
-defineEmits(['toggle'])
-const state = ref(Object.hasOwn(stateOptions, props.initialState) ? props.initialState : 'all')
+defineEmits(['toggle','retry'])
+const state = defineModel('state', { default:'all' })
 const search = ref('')
 const searching = ref(false)
 const modes={full:'完整模式',meaning:'隐藏释义',reading:'隐藏读音',ja:'日语自测',zh:'中文自测'}
@@ -27,9 +28,17 @@ try{
 }catch{}
 watch(mode,v=>{try{localStorage.setItem(key,v)}catch{}})
 const restore=useListMemory({state,search,searching,mode})
-onMounted(restore)
+watch([state, search], () => window.scrollTo(0, 0))
+function restoreReady() { if (!props.loading && !props.loadError) restore() }
+onMounted(restoreReady)
+watch(() => props.loading, restoreReady, { flush:'post' })
 const filtered = computed(() => filterItems(props.rows, state.value, search.value))
 const summary = computed(() => {
+  if (props.counts) {
+    const { total, learned, favorite } = props.counts
+    return '已学习 ' + learned + ' / ' + total + ' · 已收藏 ' + favorite
+  }
+  if (props.loading) return '正在加载学习状态…'
   const total = props.rows.length
   if (!props.personal) return total + ' 个知识点'
   const learned = props.rows.filter(row => row.is_learned).length
@@ -48,9 +57,11 @@ const summary = computed(() => {
     <template #notice><p v-if="error" class="error" role="alert">{{error}}</p></template>
     <div class="exam-paper learning-list">
       <slot name="intro"/>
-      <p v-if="!filtered.length" class="state">没有符合条件的知识点。</p>
-      <LearningItemList :rows="filtered" :skill="skill" :personal="personal" :busy="busy"
+      <PageState :loading="loading" :error="loadError" @retry="$emit('retry')">
+      <p v-if="!filtered.length"  class="state">没有符合条件的知识点。</p>
+      <LearningItemList :rows="filtered" :skill="skill" :personal="personal"
         :show-unit="showUnit" :mode="mode" @toggle="(row,key)=>$emit('toggle',row,key)"/>
+      </PageState>
       <slot/>
     </div>
   </PaperFrame>

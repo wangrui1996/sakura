@@ -16,6 +16,7 @@ import (
 )
 
 type User struct {
+	Scope    string `json:"session_scope,omitempty"`
 	Role     string `json:"role"`
 	Member   bool   `json:"is_member"`
 	Email    string `json:"email"`
@@ -26,7 +27,7 @@ type User struct {
 }
 type Request struct {
 	*http.Request
-	DB          *sql.DB
+	DB          Database
 	User        User
 	writer      http.ResponseWriter
 	SessionHash []byte
@@ -40,6 +41,13 @@ type Failure struct {
 	Status int
 	Msg    string
 }
+
+type CodedFailure struct {
+	Failure
+	Code string
+}
+
+func (e CodedFailure) Unwrap() error { return e.Failure }
 
 func (e Failure) Error() string { return e.Msg }
 func Bad(msg string) error      { return Failure{400, msg} }
@@ -65,6 +73,7 @@ func (a API) RouteLimit(pattern string, private bool, limit int64, h Handler) {
 func (a API) Authorized(pattern string, limit int64, check func(*Request) error, h Handler) {
 
 	a.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		r, report := measure(r, pattern)
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		req := Request{Request: r, DB: a.DB, writer: w}
 		var err error
@@ -72,7 +81,7 @@ func (a API) Authorized(pattern string, limit int64, check func(*Request) error,
 		err = check(&req)
 
 		if err == nil {
-			out, err = h(req)
+			out, err = a.dispatch(req, h)
 		}
 		status := 200
 		if err != nil {
@@ -93,10 +102,16 @@ func (a API) Authorized(pattern string, limit int64, check func(*Request) error,
 			default:
 				log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 			}
-			out = map[string]string{"error": message}
+			payload := map[string]string{"error": message}
+			var coded CodedFailure
+			if errors.As(err, &coded) {
+				payload["code"] = coded.Code
+			}
+			out = payload
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		report(w, status)
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(out)
 	})
@@ -162,7 +177,8 @@ func (r Request) Tx(fn func(*sql.Tx) error) error {
 
 func (r *Request) loadUser(hash []byte) error {
 	u := &r.User
-	e := r.DB.QueryRowContext(r.Context(), `select u.id,u.login_name,u.target_level,u.email,u.email_verified,coalesce(u.membership_expires_at>now(),false) from users u join user_sessions s on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now()`, hash).Scan(&u.ID, &u.Name, &u.Level, &u.Email, &u.Verified, &u.Member)
+	var renew bool
+	e := r.DB.QueryRowContext(r.Context(), `select s.scope::text,(s.expires_at<now()+interval '7 days' and s.expires_at<s.absolute_expiry),u.id,u.login_name,u.target_level,u.email,u.email_verified,coalesce(u.membership_expires_at>now(),false) from users u join user_sessions s on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now()`, hash).Scan(&u.Scope, &renew, &u.ID, &u.Name, &u.Level, &u.Email, &u.Verified, &u.Member)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil
 	}
@@ -170,6 +186,13 @@ func (r *Request) loadUser(hash []byte) error {
 		return e
 	}
 	u.Role = "user"
+	if renew && (r.Header.Get("X-Session-Scope") == u.Scope || r.URL.Path == "/api/v1/bootstrap") && r.URL.Path != "/api/v1/auth/logout" {
+		_, e = r.DB.ExecContext(r.Context(), `update user_sessions set expires_at=least(absolute_expiry,now()+interval '30 days')
+ where token_hash=$1 and expires_at>now() and expires_at<now()+interval '7 days'`, hash)
+		if e != nil {
+			return e
+		}
+	}
 	_, e = r.DB.ExecContext(r.Context(), `update users set last_active_at=now() where id=$1 and (last_active_at is null or last_active_at<now()-interval '60 seconds')`, u.ID)
 	return e
 }

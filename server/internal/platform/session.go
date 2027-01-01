@@ -41,8 +41,14 @@ func (r Request) setSession(value string, seconds int) {
 	http.SetCookie(r.writer, &http.Cookie{Name: SessionCookie, Value: value, Path: SessionPath, MaxAge: seconds, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
 }
 
-func (r Request) StartSession(s Session) { r.setSession(s.value, s.Seconds) }
-func (r Request) ClearSession()          { r.setSession("", -1) }
+func (r Request) StartSession(s Session) {
+	ttl := s.Seconds
+	if strings.HasPrefix(s.value, "usr_") {
+		ttl = 90 * 86400
+	}
+	r.setSession(s.value, ttl)
+}
+func (r Request) ClearSession() { r.setSession("", -1) }
 
 // Cookie routes require a non-simple header on every mutation, including login.
 // No cross-origin preflight is allowed. Machine imports use independent authorization.
@@ -65,21 +71,25 @@ func (r *Request) identify(private bool) error {
 	if e == nil && c.Value != "" {
 		r.SessionHash = sessionHash(c.Value)
 		if strings.HasPrefix(c.Value, "adm_") {
-			var ok bool
-			if e = r.DB.QueryRowContext(r.Context(), "select exists(select from admin_sessions where token_hash=$1 and expires_at>now())", r.SessionHash).Scan(&ok); e != nil {
+			var scope string
+			if e = r.DB.QueryRowContext(r.Context(), "select coalesce((select scope::text from admin_sessions where token_hash=$1 and expires_at>now()),'')", r.SessionHash).Scan(&scope); e != nil {
 				return e
 			}
-			if ok {
-				if private {
-					return Failure{403, "请使用学习账号"}
-				}
-				r.User = User{Name: "admin", Role: "admin"}
+			if scope != "" {
+
+				r.User = User{Name: "admin", Role: "admin", Scope: scope}
 			}
 		} else if strings.HasPrefix(c.Value, "usr_") {
 			if e = r.loadUser(r.SessionHash); e != nil {
 				return e
 			}
 		}
+	}
+	if expected := r.Header.Get("X-Session-Scope"); expected != "" && expected != r.User.Scope {
+		return expired()
+	}
+	if private && r.User.Role == "admin" {
+		return Failure{403, "请使用学习账号"}
 	}
 	if private && r.User.ID == 0 {
 		return Failure{401, "请先登录"}

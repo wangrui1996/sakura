@@ -1,5 +1,4 @@
 <script setup>
-<script setup>
 import { useNextLayer } from '../prefetch/index.js'
 import { useLearningSession } from '../composables/useLearningSession.js'
 import { computed, nextTick, ref, onMounted, onBeforeUnmount } from 'vue'
@@ -17,7 +16,7 @@ const loading = ref(!cached), error = ref('')
 const personal=computed(()=>!!auth.state.user), learned=computed(()=>rows.value.filter(r=>r.is_learned).length)
 const resume = ref(cached?.last ?? cached?.unit.last_item_id)
 const nextItem=computed(()=>rows.value.find(r=>r.id===resume.value)||rows.value.find(r=>!r.is_learned)||rows.value[0])
-const {busy:saveBusy,error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
+const {error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
 function jumpToPractice(){ document.getElementById('unit-practice')?.scrollIntoView({block:'center'}) }
 useNextLayer(() => !!unit.value && !loading.value, (queue, page) => {
   const session = learning.loaded(id)
@@ -56,7 +55,7 @@ onBeforeUnmount(()=>seq++)
     <template v-if="unit">
       <LearningPanel :rows="rows" :skill="unit.skill" :personal="personal"
         :title="unit.level+' · '+learningNames[unit.skill]+' · '+unit.title"
-        :back="catalogPath(unit.skill,unit.level,auth.level)" :busy="saveBusy" :error="saveError" @toggle="toggle">
+        :back="catalogPath(unit.skill,unit.level,auth.level)" :error="saveError" @toggle="toggle">
         <template #actions>
           <button v-if="unit.question_count" class="secondary" @click="jumpToPractice">单元练习<span class="wide"> · {{unit.question_count}} 题</span></button>
           <RouterLink v-if="nextItem" class="primary button" :to="itemPath(unit.skill,nextItem.id)">

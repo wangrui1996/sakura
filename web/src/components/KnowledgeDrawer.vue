@@ -1,4 +1,6 @@
 <script setup>
+import { useRequestScope } from '../composables/useRequestScope.js'
+const reads = useRequestScope()
 import { ref,onMounted,onBeforeUnmount } from 'vue'
 import {api} from '../api/client.js'
 import {myItems,useItemProgress} from '../composables/useLearning.js'
@@ -7,22 +9,23 @@ import JapaneseText from './JapaneseText.vue'
 const props=defineProps({attempt:Object,question:Number,personal:Boolean})
 defineEmits(['close'])
 const dialog=ref(null),points=ref([]),loading=ref(true),failure=ref('')
-const {update,busy,error}=useItemProgress()
+const {update,error}=useItemProgress()
 const {unit_id,level,unit_skill:skill}=props.attempt
 async function load(){
+  const signal=reads.replace()
   loading.value=true
   failure.value=''
   try{
     const filter={question_id:props.question}
     points.value=props.personal
-      ? await myItems(skill,{level,unit_id,...filter})
-      : await api.learningItems(unit_id,filter)
+      ? await myItems(skill,{level,unit_id,...filter},signal)
+      : await api.learningItems(unit_id,filter,signal)
   }catch(e){failure.value=e.message}
   finally{loading.value=false}
 }
-async function toggle(point,field){
-  const next=await update(skill,{ ...point, level },field)
-  if(next)Object.assign(point,next)
+function toggle(point,field){
+  point.level = level
+  return update(skill,point,field)
 }
 let previous
 onMounted(()=>{
@@ -43,7 +46,7 @@ onBeforeUnmount(()=>{document.body.style.overflow=previous})
       <p v-if="error" class="error">{{error}}</p>
       <article v-for="p in points" :key="p.id">
         <div class="entry-tools"><small>{{skill==='grammar'?'文法':'語彙'}} · {{p.source_no}}</small>
-          <LearningActions v-if="personal" :row="p" :busy="busy!==null" @toggle="toggle(p,$event)"/>
+          <LearningActions v-if="personal" :row="p" @toggle="toggle(p,$event)"/>
         </div>
         <h2 lang="ja">{{p.word||p.pattern}}</h2>
         <small lang="ja">{{[p.reading,p.accent,p.part_of_speech].filter(Boolean).join('　')}}</small>

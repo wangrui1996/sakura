@@ -1,32 +1,55 @@
 import { bootstrap, resetBootstrap } from './bootstrap.js'
 import { reactive } from 'vue'
 import { levels } from '../utils/domain.js'
-import { api, configureAuth, request } from '../api/client.js'
+import { api, configureAuth, request, lastSessionActivity } from '../api/client.js'
 const sessionEvent = 'sakura.session.' + import.meta.env.BASE_URL
 let revision = 0
+let lifetime=new AbortController()
+function rotate() {
+  revision++
+  lifetime.abort()
+  lifetime=new AbortController()
+}
 // Share only a change signal. The server owns the HttpOnly credential.
-window.addEventListener('storage', e => { if (e.key === sessionEvent) location.reload() })
-function notifyTabs() { localStorage.setItem(sessionEvent, String(Date.now())) }
+window.addEventListener('storage', e => { if (e.key === sessionEvent) { clear(); location.reload() } })
+function notifyTabs() { try { localStorage.setItem(sessionEvent, String(Date.now())) } catch {} }
 const LEVEL_KEY = 'sakura.guestLevel'
 const storedLevel = localStorage.getItem(LEVEL_KEY)
-const state = reactive({ user: null, ready: false, error: '', guestLevel: levels.includes(storedLevel) ? storedLevel : 'N3' })
+const state = reactive({ user: null, ended:false, ready: false, error: '', guestLevel: levels.includes(storedLevel) ? storedLevel : 'N3' })
 let invalidated = () => {}
 function clear() {
   resetBootstrap()
   state.ready = false
-  revision++
+  rotate()
   state.user = null
   state.error = ''
 }
 configureAuth(() => revision, () => {
+  if (!state.user) return
   clear()
+  state.ended=true
   invalidated()
+  notifyTabs()
   void auth.init()
-})
+},()=>state.user?.session_scope,()=>lifetime.signal)
+
+// Visible tabs only. HTTP failures are handled centrally, network loss is not logout.
+let checking=false
+async function verifySession() {
+  if (checking || document.hidden || !navigator.onLine || !state.user) return
+  checking=true
+  try { await api.session() } catch {} finally { checking=false }
+}
+window.addEventListener('online',verifySession)
+document.addEventListener('visibilitychange',verifySession)
+setInterval(()=>{
+  if (Date.now()-lastSessionActivity()>=60000) void verifySession()
+},5000)
 function acceptSession(data) {
   resetBootstrap()
   state.ready = false
-  revision++
+  rotate()
+  state.ended=false
   state.user = data.user
   state.error = ''
   notifyTabs()

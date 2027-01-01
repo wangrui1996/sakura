@@ -1,4 +1,5 @@
 <script setup>
+import { useChanges, overlayRows, publishChange } from '../stores/mutations.js'
 import {ask,toast} from '../stores/feedback.js'
 import {useListMemory} from '../composables/useListMemory.js'
 import {useCursorList} from '../composables/useCursorList.js'
@@ -19,8 +20,8 @@ const route=useRoute(), kind=route.params.kind, mistakes=kind==='mistakes'
 const level=auth.level
 const tabs={all:'全部',...skills,vocabulary:'词汇'}
 const selected=ref('all')
-const actionError=ref(''),busy=ref(null)
-const {busy:topicBusy,error:topicError,update}=useItemProgress()
+const actionError=ref('')
+const {error:topicError,update}=useItemProgress()
 const search=ref(''),min=ref(0),days=ref(0),order=ref('recent')
 const loading=ref(true),error=ref('')
 const filters=computed(()=>({
@@ -64,7 +65,23 @@ async function load(saved={}){
       const data=await api.favorites(filters.value,signal)
       if(signal.aborted)return
       for(const [name,list] of Object.entries(lists)){
-        if(data[name])list.accept(data[name])
+        if(data[name]) {
+          const page=data[name]
+          const before=page.items.length
+          if (name==='questions') {
+            const original=new Set(page.items.map(row=>row.question_id))
+            overlayRows(page.items,'question',level,'favorite',!search.value,selected.value)
+            for (const row of page.items) {
+              if (!original.has(row.question_id) && row.skill && page.counts)
+                page.counts[row.skill]=(page.counts[row.skill]||0)+1
+            }
+            page.total=Math.max(0,page.total+page.items.length-before)
+          } else {
+            overlayRows(page.items,name,level,'is_favorite',!search.value && (selected.value==='all'||selected.value===name))
+            page.total=Math.max(0,page.total+page.items.length-before)
+          }
+          list.accept(page)
+        }
         else list.error='该分类暂时加载失败'
       }
     }
@@ -73,6 +90,26 @@ async function load(saved={}){
   }catch(e){if(!signal.aborted)error.value=e.message}
   finally{if(!signal.aborted)loading.value=false}
 }
+const changed=new Set()
+let refreshTimer
+useChanges(event=>{
+  if ((!event.remote && !event.detached) || mistakes!==(event.kind==='mistake')) return
+  if (event.level && event.level!==level) return
+  const list=mistakes || event.kind==='question' ? questions : entries[event.kind]
+  if (!list) return
+  changed.add(list)
+  clearTimeout(refreshTimer)
+  refreshTimer=setTimeout(()=>{
+    if (loading.value) { void load(); changed.clear(); return }
+    for (const section of changed) {
+      const depth=Math.max(section.pages,1)
+      section.reset()
+      void section.fill(depth)
+    }
+    changed.clear()
+  },100)
+})
+onBeforeUnmount(()=>clearTimeout(refreshTimer))
 watch([selected,min,days,order],()=>load())
 watch(search,()=>{
   invalidate()
@@ -94,20 +131,25 @@ async function toggle(skill,row,field){
   const current=list.items.find(item=>item.id===row.id)
   if(!current)return
   Object.assign(current,changed)
-  if(!current.is_favorite)list.remove(current)
+  if(field==='is_favorite' && !current.is_favorite)list.remove(current)
 }
 async function remove(row){
-  if(busy.value!==null || !await ask(mistakes?'确认将本题标记为已掌握？':'确认取消收藏？'))return
-  busy.value=row.question_id
+  if(row.removing || !await ask(mistakes?'确认将本题标记为已掌握？':'确认取消收藏？'))return
+  row.removing=true
   actionError.value=''
   try{
     if(mistakes)await api.resolve(row.question_id)
-    else await api.favorite(row.question_id,false)
+    else {
+      await api.favorite(row.question_id,false)
+      publishChange({kind:'question',id:row.question_id,field:'favorite',value:false})
+    }
     toast(mistakes?'已标记掌握':'已取消收藏')
     const current=questions.items.find(item=>item.question_id===row.question_id)
     if(current)questions.remove(current)
-  }catch(e){actionError.value=e.message}
-  finally{busy.value=null}
+  }catch(e){
+    actionError.value=e.message
+    toast('操作失败，已恢复列表。' + e.message)
+  }finally{row.removing=false}
 }
 
 </script>
@@ -144,7 +186,7 @@ async function remove(row){
     <template v-for="(list,skill) in entries" :key="skill">
       <section v-if="(list.total || list.error || list.loading) && (selected==='all'||selected===skill)">
         <h2>{{skill==='grammar'?'语法点':'单词'}} · {{list.total}}</h2>
-        <div class="panel"><LearningItemList :rows="list.items" :skill="skill" personal show-unit :busy="topicBusy"
+        <div class="panel"><LearningItemList :rows="list.items" :skill="skill" personal show-unit
           @toggle="(row,field)=>toggle(skill,row,field)"/></div>
         <LoadMore :list="list"/>
       </section>
@@ -153,7 +195,7 @@ async function remove(row){
     <section v-if="questions.total">
       <h2>{{mistakes?'待复习试题':'收藏试题'}} · {{questions.total}}</h2>
       <div class="panel">
-        <div v-for="row in questions.items" :key="row.question_id" class="list-row review-row">
+        <div v-for="row in questions.items" :key="row.question_id" v-show="!row.removing" class="list-row review-row">
           <div>
             <span class="pill">{{row.type_name || row.type_code}}</span>
             <small>{{[row.source_title,row.material_title,row.item_no && '第 '+row.item_no+' 题'].filter(Boolean).join(' · ')}}</small>
@@ -162,7 +204,7 @@ async function remove(row){
             <small>{{mistakes?`答错 ${row.wrong_count} 次 · ${dateText(row.last_wrong_at)}`:dateText(row.created_at)}}</small>
           </div>
           <RouterLink class="primary button" :to="training(row.question_id)">单题练习</RouterLink>
-          <button class="secondary" :disabled="busy!==null" @click="remove(row)">{{mistakes?'标记已掌握':'取消收藏'}}</button>
+          <button class="secondary" :disabled="row.removing" @click="remove(row)">{{mistakes?'标记已掌握':'取消收藏'}}</button>
           <ReviewExplanation v-if="mistakes" :id="row.question_id"/>
         </div>
       </div>

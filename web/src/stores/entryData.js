@@ -1,3 +1,4 @@
+import { backgroundRead } from '../api/transport.js'
 import { api } from '../api/client.js'
 
 // Read-only options and default paper lists. A real page can adopt a running
@@ -22,7 +23,7 @@ export function createEntryCache() {
     const signal = AbortSignal.any(signals)
     const entry = { controller, signal, background }
     entries.set(key, entry)
-    entry.pending = load(signal).then(data => {
+    entry.pending = load(background ? backgroundRead(signal) : signal).then(data => {
       signal.throwIfAborted()
       entry.data = data
       entry.expires = Date.now() + 60000
@@ -37,10 +38,20 @@ export function createEntryCache() {
       entry.controller.abort()
     }
   }
-  return { read, clear }
+  function updatePaperCount(id,delta) {
+    if (!delta) return
+    for (const [key,entry] of entries) {
+      if (!key.startsWith('papers:')) continue
+      if (entry.pending) { entries.delete(key); continue }
+      const active=entry.data?.find(row=>row.active?.id===id)?.active
+      if (active) active.answered=Math.max(0,Math.min(active.total,active.answered+delta))
+    }
+  }
+  return { read, clear, updatePaperCount }
 }
 
 const cache = createEntryCache()
+export const updatePaperCount = cache.updatePaperCount
 export const clearEntryData = cache.clear
 export const papers = (level, kind, signal) => cache.read('papers:'+level+':'+kind,
   s => api.papers({level,kind}, s), signal)

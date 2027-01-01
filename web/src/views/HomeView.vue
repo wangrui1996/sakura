@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useNextLayer } from '../prefetch/index.js'
-import { homeLayer } from '../utils/idlePages.js'
+import { homeLayer, homePriority } from '../utils/idlePages.js'
 import { useRouter } from 'vue-router'
 import { auth } from '../stores/auth.js'
 import { homeCards } from '../utils/navigation.js'
@@ -14,9 +14,27 @@ const publicCards = homeCards.filter(c => !c.to.startsWith('/review'))
 const cards = computed(() => session.user
   ? publicCards.concat(homeCards.filter(c => c.to === '/review/mistakes'))
   : publicCards)
-const dashboardReady = ref(false)
-useNextLayer(() => session.ready && !session.error && session.user?.role !== 'admin' &&
-  (!session.user || dashboardReady.value), (queue, page) => homeLayer(queue, page, auth.level, !!session.user))
+let queue, ready=false, intent
+const recentKey=()=> 'sakura.lastEntry.'+(session.user?.id || 'guest')
+function prioritize(path, selected=false) {
+  intent=path
+  queue?.prioritize(homePriority(path))
+  if (selected) {
+    queue?.budget(0)
+    try { localStorage.setItem(recentKey(),path) } catch {}
+  }
+}
+function dashboardReady() {
+  ready=true
+  queue?.budget(2)
+}
+useNextLayer(() => session.ready && !session.error && session.user?.role !== 'admin',
+  (scheduler, page) => {
+    queue=scheduler
+    queue.budget(session.user && !ready ? 1 : 2)
+    homeLayer(queue,page,auth.level,!!session.user)
+    try { queue.prioritize(homePriority(intent || localStorage.getItem(recentKey()) || '')) } catch {}
+  })
 async function restore() {
   await auth.init(true)
   if (session.user?.role === 'admin' && router.currentRoute.value.name === 'home') {
@@ -33,7 +51,8 @@ onMounted(() => { if (!session.ready) restore() })
     <p lang="ja">今日も一緒に頑張りましょう。</p>
   </div>
   <div class="shortcuts">
-    <RouterLink v-for="c in cards" :key="c.to" :to="c.to" class="panel action-card">
+    <RouterLink v-for="c in cards" :key="c.to" :to="c.to" class="panel action-card"
+        @mouseenter="prioritize(c.to)" @focus="prioritize(c.to)" @click.exact="prioritize(c.to,true)">
       <NavIcon :name="c.icon"/>{{ c.name }}
     </RouterLink>
   </div>
@@ -44,7 +63,7 @@ onMounted(() => { if (!session.ready) restore() })
   <div v-else-if="auth.restoring" class="metric-grid" aria-hidden="true">
     <div v-for="n in 4" :key="n" class="panel waiting"/>
   </div>
-  <HomeProgress @ready="dashboardReady = true" v-else-if="session.user && session.user.role !== 'admin'" :level="auth.level"/>
+  <HomeProgress @ready="dashboardReady" v-else-if="session.user && session.user.role !== 'admin'" :level="auth.level"/>
   <section v-else-if="!session.user" class="panel list-toolbar">
     游客可直接学习和练习，登录后可同步进度。
     <RouterLink class="primary button" to="/login">登录</RouterLink>

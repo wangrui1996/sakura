@@ -5,7 +5,7 @@ import JapaneseText from './JapaneseText.vue'
 import MaterialContent from './MaterialContent.vue'
 defineProps({
   item:Object, number:Object, selected:Number, disabled:Boolean, stream:Boolean, takingExam:Boolean,
-  personal:Boolean, favorite:Boolean, favBusy:Boolean, materialVisible:{type:Boolean,default:true},
+  personal:Boolean, favorite:Boolean, materialVisible:{type:Boolean,default:true},
 })
 defineEmits(['choose','favorite'])
 </script>
@@ -16,7 +16,7 @@ defineEmits(['choose','favorite'])
     <strong lang="ja" class="paper-no" :class="{boxed:!number.listening}">{{ number.text }}</strong>
     <JapaneseText class="question-prompt" :item="item" :standalone="!stream && !item.group_id" />
     <slot />
-    <button v-if="personal" class="star" :disabled="favBusy" @click="$emit('favorite')"
+    <button v-if="personal" class="star" @click="$emit('favorite')"
       :aria-pressed="favorite" :aria-label="favorite?'取消收藏':'收藏'">
       {{favorite?'★':'☆'}}
     </button>

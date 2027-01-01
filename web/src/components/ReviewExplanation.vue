@@ -1,4 +1,6 @@
 <script setup>
+import { useRequestScope } from '../composables/useRequestScope.js'
+const reads = useRequestScope()
 import {ref} from 'vue'
 import {api} from '../api/client.js'
 import AnswerExplanation from './AnswerExplanation.vue'
@@ -7,7 +9,7 @@ const data=ref(null),loading=ref(false),error=ref('')
 async function open(event){
   if(!event.target.open || data.value || loading.value)return
   loading.value=true;error.value=''
-  try{data.value=await api.mistakeExplanation(props.id)}
+  try{data.value=await api.mistakeExplanation(props.id,reads.signal)}
   catch(e){error.value=e.message}
   finally{loading.value=false}
 }

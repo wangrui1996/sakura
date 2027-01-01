@@ -8,6 +8,17 @@ import (
 
 func Register(a p.API) {
 	a.Route("GET /api/v1/me/mistakes/{id}/explanation", true, explanation)
+	a.Route("GET /api/v1/me/favorites/{id}", true, func(r p.Request) (any, error) {
+		id, err := r.ID("id")
+		if err != nil {
+			return nil, err
+		}
+		var saved bool
+		err = r.DB.QueryRowContext(r.Context(), `select exists(
+            select 1 from user_favorites where user_id=$1 and question_id=$2
+        )`, r.User.ID, id).Scan(&saved)
+		return saved, err
+	})
 	a.Route("PUT /api/v1/me/favorites/{id}", true, func(r p.Request) (any, error) {
 		id, e := r.ID("id")
 		if e != nil {

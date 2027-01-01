@@ -1,3 +1,4 @@
+import { backgroundRead } from '../api/transport.js'
 import { onBeforeUnmount, onMounted, shallowReactive } from 'vue'
 
 // One request can hydrate several sections. Each section expires and retries
@@ -5,8 +6,8 @@ import { onBeforeUnmount, onMounted, shallowReactive } from 'vue'
 export function createResources(definitions, fetchGroup, ttl = 60000) {
   const entries = new Map()
   const resources = {}
-  const requests = new Set()
-  const visible = new Set()
+  const requests = new Map()
+  const visible = new Map()
   let disposed = false
 
   for (const [key, [label, initial, select = result => result[key]]] of Object.entries(definitions)) {
@@ -26,7 +27,7 @@ export function createResources(definitions, fetchGroup, ttl = 60000) {
     })
     if (!selected.length) return
     const controller = new AbortController()
-    requests.add(controller)
+    requests.set(controller, { selected, background })
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000), ...(background ? [background] : [])])
     for (const key of selected) {
       const entry = entries.get(key)
@@ -36,7 +37,7 @@ export function createResources(definitions, fetchGroup, ttl = 60000) {
     }
     let result
     try {
-      result = await fetchGroup(selected, signal)
+      result = await fetchGroup(selected, background ? backgroundRead(signal) : signal)
     } catch {
       // Preserve previous values on transient failures. Cold sections get a retry.
     } finally {
@@ -48,7 +49,7 @@ export function createResources(definitions, fetchGroup, ttl = 60000) {
       const entry = entries.get(key)
       const { state, pending } = entry
       entry.pending = null
-      if (pending.version !== entry.version || (background && (!result || signal.aborted))) {
+      if (controller.signal.aborted || pending.version !== entry.version || (background && (!result || signal.aborted))) {
         changed.push(key)
         continue
       }
@@ -82,19 +83,26 @@ export function createResources(definitions, fetchGroup, ttl = 60000) {
   function use(keys = [...entries.keys()]) {
     const check = () => { if (!document.hidden) void refresh(keys) }
     onMounted(() => {
-      keys.forEach(key => visible.add(key))
+      keys.forEach(key => visible.set(key, (visible.get(key) || 0) + 1))
       void refresh(keys)
       document.addEventListener('visibilitychange', check)
     })
     onBeforeUnmount(() => {
-      keys.forEach(key => visible.delete(key))
+      for (const key of keys) {
+        const count = visible.get(key) - 1
+        if (count) visible.set(key,count)
+        else visible.delete(key)
+      }
+      for (const [controller, job] of requests) {
+        if (!job.background && !job.selected.some(key => visible.has(key))) controller.abort()
+      }
       document.removeEventListener('visibilitychange', check)
     })
     return resources
   }
   function dispose() {
     disposed = true
-    for (const request of requests) request.abort()
+    for (const request of requests.keys()) request.abort()
   }
   return { resources, refresh, invalidate, update, use, dispose }
 }

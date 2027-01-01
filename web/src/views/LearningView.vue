@@ -1,8 +1,9 @@
 <script setup>
 import { useUnitPrediction } from '../prefetch/units.js'
+import { useListMemory } from '../composables/useListMemory.js'
 import CatalogEntry from '../components/CatalogEntry.vue'
 import { unitState, unitTitle, unitGroups } from '../utils/unitCatalog.js'
-import { computed, ref, toRefs } from 'vue'
+import { computed, ref, toRefs, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useLearningCatalog } from '../stores/learningCatalog.js'
 import { auth } from '../stores/auth.js'
@@ -19,6 +20,10 @@ const recent = computed(()=>{
 })
 const { hover, leave } = useUnitPrediction(rows, recent)
 const selected = ref(''), state = ref('')
+const restore = useListMemory({ selected, state }, ['learning-unit','learning-collection'])
+function restoreReady() { if (!loading.value && !error.value) restore() }
+onMounted(restoreReady)
+watch(loading, restoreReady, { flush: 'post' })
 const groups = computed(() => unitGroups(rows.value, selected.value, state.value))
 const lastUnit = computed(() => rows.value.find(unit => unit.id === recent.value))
 function reset() {
@@ -71,7 +76,7 @@ function progress(unit) {
     <section v-for="group in groups" :key="group.index">
       <h2 v-if="group.units.length > 1 || groups.length > 1">{{ group.label }}</h2>
       <div class="panel">
-        <CatalogEntry v-for="unit in group.units" :key="unit.id" :title="unitTitle(unit)"
+        <CatalogEntry v-for="unit in group.units" :key="unit.id" :data-list-anchor="unit.id" :title="unitTitle(unit)"
           @mouseenter="hover(unit.id)" @mouseleave="leave" @focusin="hover(unit.id)" @focusout="leave">
           <template #caption>
             {{ level }} · {{ skill === 'grammar' ? '语法' : '词汇' }}

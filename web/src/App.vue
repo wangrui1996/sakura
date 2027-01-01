@@ -34,6 +34,11 @@ async function logout(){
 </script>
 <template>
   <FeedbackHost/>
+  <div v-if="auth.state.ended" class="panel" role="alert">
+    当前登录已过期或账号已在其他设备登录，请重新登录。
+    <RouterLink to="/login">重新登录</RouterLink> · <RouterLink to="/">返回首页</RouterLink>
+    <button class="text-button" @click="auth.state.ended=false">关闭</button>
+  </div>
   <RouterView v-if="route.meta.authPage||route.meta.admin" :key="route.path"/>
   <div v-else-if="route.name" class="shell" :class="{folded,floating,immersive:inExam}">
     <Sidebar v-if="!floating || drawer" :key="String(floating)" :compact="folded" :drawer="floating"

@@ -1,4 +1,6 @@
 <script setup>
+import { useRequestScope } from '../composables/useRequestScope.js'
+const reads = useRequestScope()
 import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client.js'
@@ -15,7 +17,7 @@ const challenge=ref('')
 const picture = ref(null)
 const needsCode = computed(() => reset || (register && config.value?.register_email_verify))
 onMounted(async () => {
-  try { config.value = await api.authConfig() }
+  try { config.value = await api.authConfig(reads.signal) }
   catch (e) { error.value = e.message }
 })
 async function submit() {

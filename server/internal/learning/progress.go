@@ -3,6 +3,7 @@ package learning
 import (
 	"encoding/json"
 	p "sakura/server/internal/platform"
+	"strconv"
 	"strings"
 )
 
@@ -27,14 +28,43 @@ func progressList(r p.Request, k itemKind) (any, error) {
 	default:
 		return nil, p.Bad("无效学习状态")
 	}
-	return r.List(`select `+k.progressColumns()+`
-        from `+k.table+` i join learning_units u on u.id=i.unit_id
-        left join `+k.progress+` s on s.`+k.key+`=i.id and s.user_id=$1
-        where u.level=$2 and ($3::bigint is null or u.id=$3)
+	// Counts are level-wide, even when the requested subset is empty.
+	// Keep the filter in SQL so unselected entries never cross the network.
+	scope := ` from ` + k.table + ` i join learning_units u on u.id=i.unit_id
+        left join ` + k.progress + ` s on s.` + k.key + `=i.id and s.user_id=$1
+        where u.level=$2`
+	// The UI overlays optimistic edits before filtering. Return those few rows
+	// even if the persisted flag currently puts them outside the selected subset.
+	args := []any{r.User.ID, level, unit, state, strings.TrimSpace(r.URL.Query().Get("q"))}
+	extra := ""
+	if raw := r.URL.Query().Get("pending"); raw != "" && state != "" && state != "all" {
+		ids := strings.Split(raw, ",")
+		if len(ids) > 256 {
+			return nil, p.Bad("待同步条目过多")
+		}
+		for _, v := range ids {
+			id, e := strconv.ParseInt(v, 10, 64)
+			if e != nil || id <= 0 {
+				return nil, p.Bad("知识点编号无效")
+			}
+		}
+		args = append(args, raw)
+		extra = " or i.id=any(string_to_array($6,',')::bigint[])"
+	}
+	rows := `select ` + k.progressColumns() + scope + `
+        and ($3::bigint is null or u.id=$3)
         and ($4 in ('','all') or ($4='learned' and coalesce(s.is_learned,false))
-            or ($4='unlearned' and not coalesce(s.is_learned,false)) or ($4='favorite' and coalesce(s.is_favorite,false)))
-        and `+k.matches("$5")+`
-        order by u.position,i.position`, r.User.ID, level, unit, state, strings.TrimSpace(r.URL.Query().Get("q")))
+            or ($4='unlearned' and not coalesce(s.is_learned,false)) or ($4='favorite' and coalesce(s.is_favorite,false))` + extra + `)
+        and ` + k.matches("$5") + `
+        order by u.position,i.position`
+	if r.URL.Query().Get("summary") != "1" {
+		return r.List(rows, args...)
+	}
+	return p.Object(r.Context(), r.DB, `select json_build_object(
+       'summary', (select json_build_object('total',count(*),
+          'learned',count(*) filter(where s.is_learned),
+          'favorite',count(*) filter(where s.is_favorite))`+scope+`),
+       'items',(select coalesce(json_agg(x order by x.unit_position,x.position),'[]') from (`+rows+`) x))`, args...)
 }
 
 type progressInput struct {

@@ -19,7 +19,7 @@ const detail = computed(() => session.value?.details.get(id))
 const loading = ref(!item.value), error = ref(''), detailError = ref('')
 const personal=computed(()=>!!auth.state.user), content=computed(()=>detail.value?.content||{}), examples=computed(()=>listValue(content.value.examples)), related=computed(()=>listValue(content.value.related_words)), notes=computed(()=>listValue(content.value.notes)), connections=computed(()=>listValue(content.value.connections)), variants=computed(()=>listValue(content.value.variants))
 const index=computed(()=>siblings.value.findIndex(r=>r.id===id)), previous=computed(()=>index.value>0?siblings.value[index.value-1]:null), next=computed(()=>index.value>=0?siblings.value[index.value+1]:null)
-const {busy:saveBusy,error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
+const {error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
 const router=useRouter()
 const origin=typeof route.query.from==='string' && /^\/(learning\/(units\/\d+|(grammar|vocabulary)\/my)|review\/favorites)(\?|$)/.test(route.query.from)?route.query.from:''
 const back=computed(()=>origin||unitPath(item.value.unit_id))
@@ -108,7 +108,7 @@ onBeforeUnmount(()=>{controller.abort();window.removeEventListener('keydown',key
         <header>
           <div class="entry-tools">
             <small class="entry-meta" lang="ja">{{skill==='grammar'?'文法':'語彙'}}　{{item.source_no}}</small>
-            <LearningActions v-if="personal" :row="item" :busy="saveBusy!==null" @toggle="toggle"/>
+            <LearningActions v-if="personal" :row="item" @toggle="toggle"/>
             <RouterLink v-else :to="{name:'login',query:{next:route.fullPath}}">登录后标记及收藏</RouterLink>
           </div>
           <p v-if="saveError" class="error" role="alert">{{saveError}}</p>

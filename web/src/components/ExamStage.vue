@@ -6,9 +6,9 @@ import { clock, domain, domains, paperName, pendingSection, sectionTime } from '
 import { paperNumbers } from '../utils/examPaper.js'
 
 const props = defineProps({
-  attempt: Object, now: Number, focused: Number, busy: Boolean, errors: Map, message: String,
+  readonly:Boolean, attempt: Object, now: Number, focused: Number, busy: Boolean, saving:Number, errors: Map, message: String,
 })
-const emit = defineEmits(['advance', 'jump', 'pause'])
+const emit = defineEmits(['advance', 'jump', 'pause', 'retry'])
 const numbers = computed(() => paperNumbers(props.attempt.items))
 provide('paperNumbers', numbers)
 const stage = computed(() => pendingSection(props.attempt))
@@ -21,6 +21,7 @@ const selected = computed(() => domain(props.attempt.items.find(i => i.id === pr
 const answered = computed(() => props.attempt.items.filter(i => i.selected_option_id != null).length)
 const dialog = ref(null)
 watch(() => stage.value?.id, () => dialog.value?.close())
+watch(()=>props.readonly,locked=>{if(locked) dialog.value?.close()})
 function review() {
   emit('pause')
   dialog.value.showModal()
@@ -39,7 +40,7 @@ function jump(id) {
           <small>{{used>=limit?'已超时，可继续作答':'已用时间 / 建议时长'}}</small>
           {{clock(used)}} / {{clock(limit)}}
         </div>
-        <button class="primary" :disabled="busy" @click="review">{{final?'提交试卷':'提交本阶段'}}</button>
+        <button class="primary" :disabled="busy || readonly" @click="review">{{final?'提交试卷':'提交本阶段'}}</button>
         <nav v-if="tabs.length>1">
           <button v-for="tab in tabs" :key="tab.name" :aria-pressed="selected===tab.name"
             @click="emit('jump',tab.first)">{{tab.name}}</button>
@@ -47,11 +48,20 @@ function jump(id) {
         <progress aria-label="本阶段答题进度" :max="attempt.items.length||1" :value="answered" style="height:4px"/>
       </template>
     </template>
+    <template #notice>
+      <div v-if="readonly" class="sync" role="status">
+        正在核对答题状态…
+      </div>
+      <div v-if="errors.size || message" class="sync" role="status">
+        <span v-if="errors.size">{{errors.size}} 题待同步 <button class="text-button" :disabled="busy || !!saving" @click="emit('retry')">重新核对</button></span>
+        <span v-if="message">{{message}}</span>
+      </div>
+    </template>
     <section v-if="!stage.started_at" class="panel rest">
       <p class="eyebrow">第 {{number-1}} 阶段已提交 · 休息中</p>
       <h2>{{stage.title}}</h2>
       <p>建议用时 {{clock(limit)}}。休息时间不计入考试，点击开始后计时。</p>
-      <button class="primary" :disabled="busy" @click="emit('advance','start')">开始{{stage.title}}</button>
+      <button class="primary" :disabled="busy || readonly" @click="emit('advance','start')">开始{{stage.title}}</button>
     </section>
     <slot v-else />
     <dialog ref="dialog" aria-labelledby="review-title">
@@ -67,18 +77,20 @@ function jump(id) {
           </div>
         </section>
       </div>
-      <p v-if="errors.size" class="error">{{[...errors.keys()].map(id=>numbers.byId.get(id)?.label).join('、')}} 保存失败，请返回重选。</p>
+      <p v-if="errors.size" class="error">{{[...errors.keys()].map(id=>numbers.byId.get(id)?.label).join('、')}} 尚未同步。请联网核对，若有冲突请返回题目重新选择。</p>
+      <p v-else-if="saving">正在同步答案，请稍候…</p>
       <p v-else>提交后无法修改本阶段答案，{{final?'将统一判分。':'可休息后开始下一阶段。'}}</p>
       <p v-if="message" class="error">{{message}}</p>
       <footer>
         <button class="secondary" @click="dialog.close()">继续检查</button>
-        <button class="primary" :disabled="busy||errors.size>0" @click="emit('advance','submit')">{{final?'确认交卷':'确认提交'}}</button>
+        <button class="primary" :disabled="readonly||busy||saving>0||errors.size>0" @click="emit('advance','submit')">{{final?'确认交卷':'确认提交'}}</button>
       </footer>
     </dialog>
   </PaperFrame>
 </template>
 
 <style scoped>
+.sync{flex:1 0 100%;font-size:14px;color:var(--ink)}
 nav,footer{display:flex;align-items:center;gap:12px}
 .time.warn{--paper-time:#a45504}
 .time.over{--paper-time:#b42d39}.time.over small,span{color:#b42d39}

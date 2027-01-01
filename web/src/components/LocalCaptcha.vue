@@ -1,4 +1,6 @@
 <script setup>
+import { useRequestScope } from '../composables/useRequestScope.js'
+const reads = useRequestScope()
 import { ref, onMounted } from 'vue'
 import { api } from '../api/client.js'
 const image = ref(''), answer = ref(''), error = ref(''), loading = ref(false)
@@ -8,7 +10,7 @@ async function refresh() {
   loading.value = true
   error.value = answer.value = image.value = id = ''
   try {
-    const data = await api.captcha()
+    const data = await api.captcha(reads.signal)
     id = data.captcha_id
     image.value = data.image
   } catch (e) { error.value = e.message }

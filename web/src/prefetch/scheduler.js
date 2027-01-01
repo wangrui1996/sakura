@@ -2,19 +2,19 @@
 // never enter this queue. Dynamic imports cannot be aborted once started.
 export function allowed(browser) {
   const link = browser.navigator.connection
-  return !link?.saveData && !['slow-2g','2g'].includes(link?.effectiveType)
+  return browser.navigator.onLine !== false && !link?.saveData && !['slow-2g','2g'].includes(link?.effectiveType)
 }
 
 export function createScheduler(browser) {
   const waiting = new Map(), running = new Map()
-  let cancel, used = 0
+  let cancel, used = 0, limit = 2
   function pump() {
-    if (cancel || !waiting.size || used >= 2 || browser.document.hidden || !allowed(browser)) return
+    if (cancel || !waiting.size || used >= limit || browser.document.hidden || !allowed(browser)) return
     const run = () => {
       cancel = null
       if (browser.document.hidden || !allowed(browser)) return
       for (const [key, job] of waiting) {
-        if (job.cost + used > 2) break
+        if (job.cost + used > limit) break
         waiting.delete(key)
         const controller = new AbortController()
         used += job.cost
@@ -37,7 +37,7 @@ export function createScheduler(browser) {
     }
   }
   function add(key, load, keep, cost = 1) {
-    if (!allowed(browser) || running.has(key)) return
+    if (running.has(key)) return
     waiting.set(key, { load, keep, cost })
     pump()
   }
@@ -49,10 +49,21 @@ export function createScheduler(browser) {
   function navigate(to) {
     cancel?.()
     cancel = null
+    limit = 2
     waiting.clear()
     for (const [key, job] of running) {
       if (!to || !job.keep?.(to)) remove(key)
     }
   }
-  return { add, remove, navigate, resume: pump }
+  function prioritize(keys) {
+    const remaining = [...waiting].filter(([key])=>!keys.includes(key))
+    for (const [key] of remaining) waiting.delete(key)
+    for (const [key,job] of remaining) waiting.set(key,job)
+    pump()
+  }
+  function budget(value) {
+    limit=value
+    pump()
+  }
+  return { add, remove, navigate, resume:pump, prioritize, budget }
 }

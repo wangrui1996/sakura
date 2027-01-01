@@ -81,15 +81,24 @@ func (s *service) complete(r p.Request) (any, error) {
 }
 func issueAdmin(r p.Request, c delivery.Settings) (any, error) {
 	session := p.NewSession(true)
-	res, e := r.DB.ExecContext(r.Context(), `insert into admin_sessions select $1,now()+make_interval(secs=>$3) from console_settings where revision=$2 for share`, session.Hash, c.Revision, session.Seconds)
+	var scope string
+	e := r.Tx(func(tx *sql.Tx) error {
+		if err := p.LockLogin(r.Context(), tx, 0); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(r.Context(), `insert into admin_sessions(token_hash,expires_at)
+ select $1,now()+make_interval(secs=>$3) from (select revision from console_settings where revision=$2 for share) c
+ on conflict ((true)) do update set token_hash=excluded.token_hash,expires_at=excluded.expires_at,scope=excluded.scope returning scope::text`, session.Hash, c.Revision, session.Seconds).Scan(&scope)
+		if err == sql.ErrNoRows {
+			return p.Conflict("配置已修改，请重新登录")
+		}
+		return err
+	})
 	if e != nil {
 		return nil, e
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return nil, p.Conflict("配置已修改，请重新登录")
-	}
 	r.StartSession(session)
-	return map[string]any{"user": p.User{Name: "admin", Role: "admin"}}, nil
+	return map[string]any{"user": p.User{Name: "admin", Role: "admin", Scope: scope}}, nil
 }
 
 type changeRequest struct {

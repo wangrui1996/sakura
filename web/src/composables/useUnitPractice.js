@@ -1,3 +1,4 @@
+import { useRequestScope } from './useRequestScope.js'
 import {computed,ref,onBeforeUnmount,onMounted,nextTick} from 'vue'
 import {api} from '../api/client.js'
 import {ask} from '../stores/feedback.js'
@@ -6,12 +7,13 @@ import {usePageTail} from './usePageTail.js'
 import {practiceRow,usePracticeAnswer} from './usePracticeAnswer.js'
 
 export function useUnitPractice(a,personal,finished){
+  const reads = useRequestScope()
   const index=personal?a.item_index:a.items
   const items=ref((personal?a.items:a.items.filter(q=>q.options)).map(practiceRow))
   const summary=ref({...a.summary})
   const answered=computed(()=>summary.value.correct+summary.value.wrong)
   const saving=computed(()=>items.value.some(q=>q.busy))
-  const {confirm,favorite}=usePracticeAnswer(personal,()=>a.id,summary)
+  const {confirm,favorite}=usePracticeAnswer(personal,()=>a.id,summary,items,()=>a.level)
   const loading=ref(false),ending=ref(false),error=ref(''),restoring=ref(true)
   const done=computed(()=>items.value.length>=index.length)
   const tail=usePageTail(more)
@@ -28,7 +30,7 @@ export function useUnitPractice(a,personal,finished){
   async function append(){
     const offset=items.value.length
     const page={offset,limit:10}
-    const data=personal?await api.attempt(a.id,page):await api.unitQuestions(a.unit_id,page)
+    const data=personal?await api.attempt(a.id,page,reads.signal):await api.unitQuestions(a.unit_id,page,reads.signal)
     if(disposed)return
     if(data.status==='submitted'){finished(data);disposed=true;return}
     if(!data.items.length || data.items.some((q,i)=>q.id!==index[offset+i]?.id)){
@@ -53,7 +55,7 @@ export function useUnitPractice(a,personal,finished){
     try{
       let result
       if(personal){
-        result=await api.submit(a.id)
+        result=await api.submit(a.id,reads.signal)
         try{localStorage.removeItem(memory)}catch{}
       }else{
         // 游客只在结束时补齐未加载的题目，复盘始终按首次选择计分。

@@ -1,4 +1,6 @@
 <script setup>
+import { useRequestScope } from '../composables/useRequestScope.js'
+const reads = useRequestScope()
 import { ref, watch,computed } from 'vue'
 import { api } from '../api/client.js'
 import { percent } from '../utils/domain.js'
@@ -11,7 +13,7 @@ async function load(){
   const n=++seq
   loading.value=true;error.value=''
   try{
-    const data=await api.daily({...props.filters,days:days.value})
+    const data=await api.daily({...props.filters,days:days.value},reads.replace())
     if(n===seq){rows.value=data;focus.value=data.at(-1)}
   }catch(e){if(n===seq)error.value=e.message}finally{if(n===seq)loading.value=false}
 }

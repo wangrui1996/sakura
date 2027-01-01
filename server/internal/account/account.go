@@ -30,6 +30,12 @@ func Register(ctx context.Context, a p.API) error {
 		return e
 	}
 	go cleanup(ctx, a.DB)
+	a.Route("GET /api/v1/auth/session", false, func(r p.Request) (any, error) {
+		if r.User.Role == "" {
+			return nil, p.CodedFailure{Failure: p.Failure{Status: 401, Msg: "登录已失效"}, Code: "SESSION_REPLACED"}
+		}
+		return true, nil
+	})
 	s.registerAdmin(a)
 	a.Route("GET /api/v1/auth/config", false, s.configured(func(s *service) p.Handler { return func(r p.Request) (any, error) { return s.options, nil } }))
 	a.Route("GET /api/v1/auth/captcha", false, s.image)
@@ -169,6 +175,9 @@ func (s *service) login(r p.Request) (any, error) {
 	}
 	return issueSession(r, func(tx *sql.Tx) (p.User, error) {
 		// Serialize with password resets so an old password cannot create a new session.
+		if err := p.LockLogin(r.Context(), tx, u.ID); err != nil {
+			return u, err
+		}
 		err := tx.QueryRowContext(r.Context(), "select email_verified from users where id=$1 and password_hash=$2 for update", u.ID, hash).Scan(&u.Verified)
 		if errors.Is(err, sql.ErrNoRows) {
 			return u, failed
@@ -190,7 +199,9 @@ func issueSession(r p.Request, identify func(*sql.Tx) (p.User, error)) (any, err
 		if err = tx.QueryRowContext(r.Context(), "update users set last_login_at=now(),last_active_at=now() where id=$1 returning coalesce(membership_expires_at>now(),false)", user.ID).Scan(&user.Member); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(r.Context(), "insert into user_sessions values($1,$2,now()+make_interval(secs=>$3))", session.Hash, user.ID, session.Seconds)
+		err = tx.QueryRowContext(r.Context(), `insert into user_sessions(token_hash,user_id,expires_at) values($1,$2,now()+make_interval(secs=>$3))
+ on conflict(user_id) do update set token_hash=excluded.token_hash,scope=excluded.scope,
+ expires_at=excluded.expires_at,absolute_expiry=excluded.absolute_expiry returning scope::text`, session.Hash, user.ID, session.Seconds).Scan(&user.Scope)
 		return err
 	})
 	if e != nil {

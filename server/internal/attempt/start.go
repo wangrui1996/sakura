@@ -75,6 +75,14 @@ func start(r p.Request) (any, error) {
 		}
 	}
 	var id int64
+	var out entry
+	activate := func(tx *sql.Tx) error {
+		if !exam(b.Mode) {
+			return nil
+		}
+		out.ID = id
+		return out.open(r, tx)
+	}
 	err := r.Tx(func(tx *sql.Tx) error {
 		ctx := r.Context()
 		level := r.User.Level
@@ -105,7 +113,7 @@ func start(r p.Request) (any, error) {
 			}
 			err := tx.QueryRowContext(ctx, "select id from attempts where user_id=$1 and paper_id=$2 and mode=$3 and level=$4 and status='active' and coalesce((practice_filter->>'wrong_from')::bigint,0)=$5 and without_listening=$6 order by id desc limit 1", r.User.ID, paper, b.Mode, level, b.WrongFrom, withoutListening).Scan(&id)
 			if err == nil {
-				return nil
+				return activate(tx)
 			}
 			if err != sql.ErrNoRows {
 				return err
@@ -176,7 +184,8 @@ func start(r p.Request) (any, error) {
 		if n == 0 {
 			return p.Conflict("没有符合条件的题目")
 		}
-		return nil
+		return activate(tx)
 	})
-	return map[string]any{"id": id}, err
+	out.ID = id
+	return out, err
 }

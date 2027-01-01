@@ -1,12 +1,17 @@
 <script setup>
+import { useExamOwnership } from '../composables/useExamOwnership.js'
+import { createExamSync } from '../utils/examSync.js'
 import {useFavorite} from '../composables/useFavorite.js'
 import {access} from '../stores/access.js'
 import UnitPractice from '../components/UnitPractice.vue'
 import {duration} from '../utils/domain.js'
-import {ask,toast} from '../stores/feedback.js'
+import { applyGrade } from '../composables/usePracticeAnswer.js'
+import {ask} from '../stores/feedback.js'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute,useRouter,onBeforeRouteLeave } from 'vue-router'
-import { api } from '../api/client.js'
+import { createExamOutbox, examJournal } from '../utils/examOutbox.js'
+import { useRequestScope } from '../composables/useRequestScope.js'
+import { api, currentSession } from '../api/client.js'
 import { auth } from '../stores/auth.js'
 import { modes,results,percent,isExam,canAnswer } from '../utils/domain.js'
 import { practiceLink, practiceSummary, answerGroups } from '../utils/practice.js'
@@ -19,10 +24,10 @@ import AnswerExplanation from '../components/AnswerExplanation.vue'
 import { paperNumbers } from '../utils/examPaper.js'
 import { guest, guestDetail, advanceGuest, answerGuest, submitGuest } from '../utils/guestAttempt.js'
 import { learningReturn } from '../utils/learning.js'
-const {toggle,reconcile}=useFavorite()
 const route=useRoute(),router=useRouter(),id=route.params.id, isGuest=route.name==='guest-practice'
-const attempt=ref(null),loading=ref(true),error=ref(''),actionError=ref(''),favoriteError=ref(''),busy=ref(false),favBusy=ref(false),currentId=ref(null),draft=ref(null),now=ref(Date.now()),showWrong=ref(false)
+const attempt=ref(null),loading=ref(true),error=ref(''),actionError=ref(''),busy=ref(false),currentId=ref(null),draft=ref(null),now=ref(Date.now()),showWrong=ref(false)
 const exam=computed(()=>isExam(attempt.value?.mode)), submitted=computed(()=>attempt.value?.status==='submitted'), sections=computed(()=>attempt.value?.sections||[]), items=computed(()=>attempt.value?.items||[]), visible=computed(()=>showWrong.value&&submitted.value?items.value.filter(i=>i.result!=='correct'):items.value)
+const {toggle,reconcile}=useFavorite(items,()=>attempt.value?.level)
 const current=computed(()=>visible.value.find(i=>i.id===currentId.value)), index=computed(()=>visible.value.findIndex(i=>i.id===currentId.value)), writable=computed(()=>canAnswer(attempt.value,current.value)), answered=computed(()=>items.value.filter(i=>i.selected_option_id!=null).length), summary=computed(()=>attempt.value?.summary||{})
 const stage=computed(()=>attempt.value && pendingSection(attempt.value))
 const focused=ref(null)
@@ -46,6 +51,47 @@ const stream=ref(null)
 const pageSize=10
 const saving=ref(new Set())
 const saveErrors=ref(new Map())
+const reads = useRequestScope()
+const session = currentSession()
+const storageWarning = ref('')
+const prepared = ref(false)
+const readOnly = computed(()=>!isGuest && !prepared.value)
+let writes=new AbortController()
+const ownership=useExamOwnership(auth.state.user?.session_scope,id,()=>{
+  prepared.value=false
+  stream.value?.pause()
+  sync.interrupt()
+  writes.abort()
+  outbox?.reset()
+  attempt.value=null
+  actionError.value=''
+})
+const {revoked}=ownership
+const outbox = isGuest ? null : createExamOutbox({
+  journal:examJournal(()=>localStorage,auth.state.user?.session_scope,id,()=>{
+    storageWarning.value='无法保存本地草稿，请在同步完成前保持本页打开。'
+  },ownership.version),
+  valid:() => currentSession() === session && ownership.check(),
+  online:() => navigator.onLine !== false,
+  saving:saving.value, errors:saveErrors.value,
+  async send(item,option,base) {
+    await ownership.run(owner=>api.answer(id,item,option,base,owner,writes.signal))
+    lastPoll=Date.now()
+  }
+})
+async function reclaim() {
+  if (busy.value || fetching.value || saving.value.size) return
+  busy.value=true
+  actionError.value=''
+  try {
+    const data=await ownership.takeover(reads.signal)
+    if (!ownership.check()) return
+    writes=new AbortController()
+    error.value=''
+    apply(data)
+  } catch(e) { actionError.value=e.message }
+  finally { busy.value=false }
+}
 const fetching=ref(false)
 let timer,disposed=false,lastPoll=0
 const unit=computed(()=>attempt.value?.mode==='unit_practice')
@@ -80,20 +126,30 @@ function pick(data){const all=data.items||[]
   }
   if(showWrong.value&&data.status==='submitted')return all.find(i=>i.result!=='correct');return all.find(i=>i.selected_option_id==null&&i.result==null)||all[0]}
 function apply(data){
-  if(disposed)return
+  if(disposed || revoked.value)return
   if(!isGuest && data.status==='active' && isExam(data.mode)){
-    // 轮询只更新答题卡和分段信息，保留已加载的题目与页面位置。
+    // 断网恢复时保留已加载的题目与页面位置。
     const cache=new Map([...items.value,...data.items].map(i=>[i.id,i]))
     data.items=data.item_index.map(row=>({...cache.get(row.id),...row}))
   }
   if(stage.value?.paper_section_id !== pendingSection(data)?.paper_section_id)saveErrors.value.clear()
+  if (outbox && isExam(data.mode)) {
+    const next = pendingSection(data)
+    if (ownership.check()) {
+      prepared.value=true
+      outbox.reconcile(data.status==='active' && next?.started_at ? next.paper_section_id : null, data.items)
+    }
+    if (data.status==='submitted') { ownership.stop(true) }
+  }
   if(data.server_now) serverOffset.value=Date.parse(data.server_now)-Date.now()
   reconcile(data.items)
-  attempt.value=data;now.value=Date.now();lastPoll=now.value;const old=data.items.find(i=>i.id===currentId.value);if(!old)select(pick(data));else draft.value=old.selected_option_id??null;if(!isGuest&&data.status==='submitted'&&route.name!=='result')router.replace(`/attempts/${id}/result`)}
+  attempt.value=data
+  now.value=Date.now();lastPoll=now.value
+  const old=data.items.find(i=>i.id===currentId.value);if(!old)select(pick(data));else draft.value=old.selected_option_id??null;if(!isGuest&&data.status==='submitted'&&route.name!=='result')router.replace(`/attempts/${id}/result`)}
 async function fetchPage(offset){
   const page={offset,limit:Math.min(pageSize,items.value.length-offset)}
   const section=stage.value?.paper_section_id
-  const data=isGuest ? await api.paper(attempt.value.paper_id,{...page,written_only:attempt.value.without_listening?1:undefined,offset:items.value[offset].position-1}) : await api.attempt(id,page)
+  const data=isGuest ? await api.paper(attempt.value.paper_id,{...page,written_only:attempt.value.without_listening?1:undefined,offset:items.value[offset].position-1},reads.signal) : await ownership.run(owner=>api.attempt(id,page,AbortSignal.any([reads.signal,writes.signal]),owner))
   if(section!==stage.value?.paper_section_id)return
   if(disposed || submitted.value)return
   if(!isGuest && data.status==='submitted'){apply(data);return}
@@ -123,13 +179,35 @@ async function finishGuest(local){
   }
   await submitGuest(local,api.questionAnswer)
 }
+const syncMessage = ref('')
+const sync = createExamSync(
+  signal => ownership.run(owner=>saveErrors.value.size || outbox.count() || !prepared.value
+    ? api.attempt(id,{index_only:1},signal,owner)
+    : api.examStatus(id,owner,signal)),
+  data => {
+    if (disposed || submitted.value || busy.value || saving.value.size) return
+    syncMessage.value = ''
+    if (data.active===false) {
+      outbox.reset()
+      ownership.stop(true)
+      router.replace('/attempts/'+id+'/result')
+    } else if (data.active!==true) apply(data)
+  },
+  () => { syncMessage.value = '考试状态同步暂时失败，将自动重试。' }
+)
 async function saveExam(item,option){
-  if(busy.value || fetching.value || saving.value.has(item.id) || !canAnswer(attempt.value,item))return
+  if(busy.value || fetching.value || (isGuest && saving.value.has(item.id)) || !canAnswer(attempt.value,item))return
+  sync.interrupt()
+  if (outbox) {
+    if (readOnly.value || !ownership.check()) return
+    outbox.choose(item,option)
+    draft.value = current.value?.selected_option_id
+    return
+  }
   saving.value.add(item.id)
   saveErrors.value.delete(item.id)
   try{
-    if(isGuest)await answerGuest(guest.get(),item.id,option,api.questionAnswer)
-    else await api.answer(id,item.id,option)
+    await answerGuest(guest.get(),item.id,option,api.questionAnswer)
     item.selected_option_id=option
   }catch(e){saveErrors.value.set(item.id,e.message)}
   finally{saving.value.delete(item.id)}
@@ -143,9 +221,12 @@ async function load(initial=true){
     if(isGuest){
       data=guestDetail(guest.get())
     }else if(route.name==='result'){
-      data=await api.result(id)
+      data=await api.result(id,reads.signal)
     }else{
-      data=await api.attempt(id,initial?{offset:0,limit:pageSize}:{index_only:1})
+      if (initial && !ownership.check()) data=await ownership.open(reads.signal)
+      if (revoked.value) return
+      if (writes.signal.aborted) writes=new AbortController()
+      data??=await ownership.run(owner=>api.attempt(id,initial?{offset:0,limit:pageSize}:{index_only:1},reads.signal,owner))
     }
     if(disposed)return
     apply(data)
@@ -160,50 +241,115 @@ async function load(initial=true){
     if(!disposed)loading.value=false
   }
 }
-async function save(option){if(busy.value||fetching.value||!writable.value||option==null)return;busy.value=true;actionError.value='';const item=current.value;try{if(isGuest){const local=guest.get();await answerGuest(local,item.id,option,api.questionAnswer);if(!disposed)apply(guestDetail(local))}else{await api.answer(id,item.id,option);if(disposed)return;const data=await api.attempt(id);apply(data)}}catch(e){if(!disposed){const msg=e.message;await load(false);actionError.value=msg}}finally{busy.value=false}}
+async function save(option) {
+  if (busy.value || fetching.value || !writable.value || option == null) return
+  busy.value = true
+  actionError.value = ''
+  const item = current.value
+  try {
+    if (isGuest) {
+      const local = guest.get()
+      await answerGuest(local,item.id,option,api.questionAnswer)
+      if (!disposed) apply(guestDetail(local))
+    } else {
+      const response = await api.answer(id,item.id,option)
+      if (disposed) return
+      if (exam.value) item.selected_option_id = option
+      else applyGrade(item,option,response,summary.value)
+    }
+  } catch (e) {
+    if (!disposed) {
+      // A lost response can follow a committed write. Reconcile only on error.
+      await load(false)
+      actionError.value = e.message
+    }
+  } finally { busy.value = false }
+}
 function selectOption(option){draft.value=option;if(exam.value)save(option)}
 async function toggleFavorite(item=current.value){
-  if(favBusy.value||!item)return
-  favBusy.value=true
-  favoriteError.value=''
-  const value=await toggle(item)
-  favBusy.value=false
-  if(disposed)return
-  if(value===undefined){favoriteError.value=item.error;return}
-  reconcile(items.value)
-  toast(value?'已收藏':'已取消收藏')
+  await toggle(item)
+  if (!disposed) reconcile(items.value)
 }
 async function submit(){if(busy.value||fetching.value||submitted.value||saving.value.size)return;
-if(saveErrors.value.size && !await ask('有答案保存失败，继续交卷将按已保存的答案判分。确认继续？'))return;
-if(!await ask(`确认交卷？目前已答 ${answered.value} / ${summary.value.total??0} 题，未作答题目将记为未答。`))return;busy.value=true;actionError.value='';try{if(isGuest){const local=guest.get();await finishGuest(local);apply(guestDetail(local))}else apply(await api.submit(id))}catch(e){actionError.value=e.message}finally{busy.value=false}}
+if(saveErrors.value.size || outbox?.count())return;
+if(!await ask(`确认交卷？目前已答 ${answered.value} / ${summary.value.total??0} 题，未作答题目将记为未答。`))return;if(submitted.value || saving.value.size)return;sync.interrupt();busy.value=true;actionError.value='';try{if(isGuest){const local=guest.get();await finishGuest(local);apply(guestDetail(local))}else apply(await api.submit(id,reads.signal))}catch(e){actionError.value=e.message}finally{busy.value=false}}
 async function advance(action){
-  if(busy.value || fetching.value || saving.value.size || saveErrors.value.size || !stage.value)return
+  if (!isGuest && (readOnly.value || !ownership.check())) return
+  if(busy.value || fetching.value || saving.value.size || saveErrors.value.size || outbox?.count() || !stage.value)return
+  sync.interrupt()
   busy.value=true
   actionError.value=''
   try{
     const section=stage.value.paper_section_id
-    const data=isGuest ? await advanceGuest(guest.get(),section,action,finishGuest) : await api.examSection(id,section,action)
+    const data=isGuest ? await advanceGuest(guest.get(),section,action,finishGuest)
+      : await ownership.run(owner=>api.examSection(id,section,action,owner,writes.signal))
     apply(data)
     window.scrollTo(0,0)
-  }catch(e){actionError.value=e.message}
-  finally{busy.value=false}
+  } catch(e) {
+    actionError.value = e.message
+    if (!isGuest && !disposed && !revoked.value) {
+      const previous = stage.value?.paper_section_id
+      const started = stage.value?.started_at
+      await load(false)
+      if (stage.value?.paper_section_id === previous && stage.value?.started_at === started)
+        actionError.value = e.message
+    }
+  } finally { busy.value=false }
+}
+function reconnect() {
+  if (disposed || !outbox || !exam.value || submitted.value || saving.value.size || busy.value || fetching.value) return
+  if (document.hidden || !navigator.onLine || !ownership.check()) return
+  lastPoll=Date.now()
+  void sync.poll()
+}
+function wake() {
+  if (!document.hidden && navigator.onLine) reconnect()
+  else sync.interrupt()
+}
+function warnPending(event) {
+  if (currentSession()===session && outbox?.count()) { event.preventDefault(); event.returnValue = '' }
 }
 function tick(){
-  if(!exam.value || submitted.value)return
+  if(!exam.value || submitted.value || revoked.value)return
   now.value=Date.now()
-  // 仅同步其他设备上的作答和交卷状态，不根据用时跳题或交卷。
-  if(isGuest || busy.value || saving.value.size || fetching.value || now.value-lastPoll<15000)return
-  lastPoll=now.value
-  load(false)
+  if(isGuest || document.hidden || !navigator.onLine || !ownership.check())return
+  const interval=saveErrors.value.size || syncMessage.value ? 5000 : 30000
+  if(now.value-lastPoll>=interval) reconnect()
 }
 function filterWrong(){showWrong.value=!showWrong.value;if(!visible.value.some(i=>i.id===currentId.value))select(visible.value[0])}
 function move(delta){const i=index.value+delta;if(i>=0&&i<visible.value.length)select(visible.value[i])}
-onMounted(async()=>{await load();if(disposed)return;if(unitActive.value)return;api.types(attempt.value?.level||auth.level).then(rows=>{if(!disposed)typeNames.value=Object.fromEntries(rows.map(t=>[t.code,t.name_zh]))}).catch(()=>{});timer=setInterval(tick,1000)})
-onBeforeUnmount(()=>{disposed=true;clearInterval(timer);if(isGuest)guest.clear()})
-onBeforeRouteLeave(async()=>{if(isGuest&&attempt.value&&!submitted.value)return await ask('游客练习不会保存，离开后本次进度将丢失。确认离开？');if(auth.state.user&&exam.value&&stage.value?.started_at&&!submitted.value&&!disposed&&attempt.value&&route.name!=='result')return await ask('离开后考试仍会计时，可以从学习记录继续。确认离开？')})
+onMounted(() => {
+  window.addEventListener('online',wake)
+  document.addEventListener('visibilitychange',wake)
+  window.addEventListener('beforeunload',warnPending)
+})
+onMounted(async()=>{
+  await load()
+  if (disposed || unitActive.value) return
+  if (!revoked.value) api.types(attempt.value?.level||auth.level,reads.signal).then(rows=>{
+    if (!disposed) typeNames.value=Object.fromEntries(rows.map(t=>[t.code,t.name_zh]))
+  }).catch(()=>{})
+  timer=setInterval(tick,1000)
+})
+onBeforeUnmount(()=>{
+  window.removeEventListener('online',wake)
+  document.removeEventListener('visibilitychange',wake)
+  window.removeEventListener('beforeunload',warnPending)
+  outbox?.close()
+  sync.interrupt();disposed=true;clearInterval(timer);if(isGuest)guest.clear()})
+onBeforeRouteLeave(async()=>{if(isGuest&&attempt.value&&!submitted.value)return await ask('游客练习不会保存，离开后本次进度将丢失。确认离开？');if(currentSession()===session&&ownership.check()&&auth.state.user&&exam.value&&stage.value?.started_at&&!submitted.value&&!disposed&&attempt.value&&route.name!=='result')return await ask(outbox?.count()?'还有未同步的答案，请在同一浏览器恢复本场考试。离开后仍会计时，确认离开？':'离开后考试仍会计时，可以从学习记录继续。确认离开？')})
 </script>
 <template>
-<UnitPractice v-if="unitActive" :attempt="attempt" :personal="!isGuest" @finished="apply"/>
+<section v-if="revoked" class="panel" role="status">
+  <h1>当前页面已退出考试</h1>
+  <p>本页没有有效的考试会话。重新接管将退出其他设备，并以服务器已保存的答案为准。</p>
+  <p v-if="actionError" class="error">{{actionError}}</p>
+  <div class="learning-actions">
+    <RouterLink to="/">返回首页</RouterLink>
+    <button class="primary" :disabled="busy || fetching || saving.size>0" @click="reclaim">重新接管考试</button>
+  </div>
+</section>
+<UnitPractice v-else-if="unitActive" :attempt="attempt" :personal="!isGuest" @finished="apply"/>
 <template v-else>
 <div v-if="!exam || submitted" class="page-heading"><RouterLink v-if="returnToLearning" :to="returnToLearning">← 返回学习内容</RouterLink><p class="eyebrow" lang="ja">{{submitted?'結果と解説':'練習問題'}}</p><h1>{{exam ? paperName(attempt) : attempt ? `${attempt.level} · ${modes[attempt.mode]}` : '练习详情'}}</h1>
 <p v-if="attempt?.without_listening">本次仅统计非听力题，听力未计入成绩。</p>
@@ -224,15 +370,14 @@ onBeforeRouteLeave(async()=>{if(isGuest&&attempt.value&&!submitted.value)return 
 </section>
 <p v-if="actionError" class="error" role="alert">{{actionError}} <button class="text-button" :disabled="busy" @click="load(false)">刷新</button></p>
 <template v-if="exam && !submitted">
-  <p v-if="favoriteError" class="error">{{favoriteError}}</p>
   <p v-if="!access.audio && !attempt.without_listening && items.some(i=>i.audio_clips?.length)" class="error">当前无法播放音频。本场仍按完整试卷计分，可从试卷列表另开非听力考试。</p>
-  <ExamStage :attempt="attempt" :now="now+serverOffset" :focused="focused" :message="actionError"
-    :busy="busy||fetching||saving.size>0" :errors="saveErrors" @advance="advance"
+  <ExamStage :attempt="attempt" :now="now+serverOffset" :focused="focused" :message="actionError || storageWarning || syncMessage" :saving="saving.size" @retry="reconnect()"
+    :readonly="readOnly"
+    :busy="busy||fetching" :errors="saveErrors" @advance="advance"
     @jump="stream?.jump($event)" @pause="stream?.pause()">
   <ExamStream ref="stream" :key="stage.paper_section_id" :attempt="attempt" @focus-item="focused=$event" :page-size="pageSize"
-    :initial-id="currentId" :fetch-page="fetchPage" :busy="busy||fetching"
+    :initial-id="currentId" :fetch-page="fetchPage" :busy="busy||fetching||readOnly"
     :saving="saving" :errors="saveErrors" :types="typeNames" :guest="isGuest"
-    :fav-busy="favBusy"
     @answer="saveExam" @favorite="toggleFavorite" />
   </ExamStage>
 </template>
@@ -243,11 +388,10 @@ onBeforeRouteLeave(async()=>{if(isGuest&&attempt.value&&!submitted.value)return 
       <span v-if="!current.group || !current.group.includes(currentType)">{{currentType}}</span>
 
     </header>
-    <p v-if="favoriteError" class="error">{{favoriteError}}</p>
     <p v-if="current.instructions" class="pre instructions" lang="ja">{{current.instructions}}</p>
     <QuestionItem :item="current" :number="numberOf(current)" :selected="draft"
       :personal="!isGuest && !!auth.state.user" :favorite="current.favorite"
-      :fav-busy="favBusy" :disabled="!writable||busy||fetching"
+      :disabled="!writable||busy||fetching"
       @choose="selectOption" @favorite="toggleFavorite()" />
     <div v-if="!submitted&&writable&&!exam" class="answer-actions"><button class="primary" :disabled="draft==null||busy||fetching" @click="save(draft)">{{busy?'提交中…':'确认答案'}}</button></div><p v-if="!submitted&&!writable&&!current.result" class="muted">本题已锁定，不能修改答案。</p>
     <AnswerExplanation v-if="current.result!=null" :item="current" :guest="isGuest" :personal="!!auth.state.user" />

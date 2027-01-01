@@ -15,6 +15,8 @@ var detailSQL = strings.Replace(detailTemplate, "/*unit_limit*/", p.BlockLimit("
 
 func Register(a p.API) {
 	registerPractice(a)
+	a.Route("POST /api/v1/attempts/{id}/session", true, takeover)
+	a.Route("GET /api/v1/attempts/{id}/session", true, heartbeat)
 	a.Route("POST /api/v1/attempts", true, start)
 	a.Route("GET /api/v1/attempts/{id}", true, detail)
 	a.Route("PUT /api/v1/attempts/{id}/items/{item}/answer", true, answer)

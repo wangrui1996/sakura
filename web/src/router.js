@@ -82,7 +82,7 @@ router.beforeEach(async to => {
   if(auth.state.user?.role==='admin')return to.meta.admin?true:'/admin'
   if(to.meta.admin && auth.state.user)return '/'
   if (!to.meta.public && !to.meta.authPage && !auth.state.user) return { name: 'login', query: { next: to.fullPath } }
-  if (to.meta.access && initialized) await refreshAccess()
+  if (to.meta.access && initialized) void refreshAccess(false)
   if (to.meta.authPage && auth.state.user) return { name: 'home' }
 })
 auth.onInvalidated(() => { if (!router.currentRoute.value.meta.public && !router.currentRoute.value.meta.authPage) router.replace({ name: 'login', query: { next: router.currentRoute.value.fullPath } }) })

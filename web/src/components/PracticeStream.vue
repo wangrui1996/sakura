@@ -23,7 +23,7 @@ function readAgain(id){
         class="question-panel exercise" :data-item="row.id" :class="{listening:active.includes(row.id)}">
         <PaperHeading v-if="row.startsGroup" :title="paper.numbers.byId.get(row.id).title" :instructions="row.instructions"/>
         <QuestionItem stream :item="row" :number="paper.numbers.byId.get(row.id)" :selected="row.draft"
-          :material-visible="!row.shared" :personal="personal" :favorite="row.favorite" :fav-busy="row.favBusy"
+          :material-visible="!row.shared" :personal="personal" :favorite="row.favorite"
           @favorite="$emit('favorite',items[i])" :disabled="!!row.result || row.busy || locked" @choose="items[i].draft=$event">
           <button v-if="row.shared && row.skill!=='listening'" lang="zh" class="text-button" @click="readAgain(items[row.materialStart].id)">↑ 回看材料</button>
           <button v-if="audio && row.audio_clips.length" lang="zh" class="text-button" @click="$emit('listen',row.id)">从本题听</button>

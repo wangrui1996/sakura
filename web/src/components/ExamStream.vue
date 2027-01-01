@@ -1,4 +1,5 @@
 <script setup>
+import { useVisibleItems } from '../composables/useVisibleItems.js'
 import {access} from '../stores/access.js'
 
 import { computed, inject, ref, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
@@ -11,7 +12,6 @@ import ExamAudio from './ExamAudio.vue'
 const props = defineProps({
   attempt: Object, pageSize: Number, initialId: Number, fetchPage: Function,
   busy: Boolean, saving: Set, errors: Map, types: Object, guest: Boolean,
-  favBusy: Boolean,
 })
 const emit = defineEmits(['answer', 'favorite', 'focusItem'])
 const items = computed(() => props.attempt.items)
@@ -31,7 +31,10 @@ const nearAudio = ref(false), entered = ref(false)
 const showPlayer = computed(()=>running.value || currentAudio.value.length>0 || nearAudio.value ||
   audioItems.value.some(q=>q.id===active.value))
 watch(showPlayer, value=>{ if(value)entered.value=true },{immediate:true})
-const topEdge = ()=> (document.querySelector('.exam-bar')?.offsetHeight || 0) + (dock.value?.offsetHeight || 0) + 12
+const visibleItems = useVisibleItems(list,schedule)
+const topMarker=ref(null), bottomMarker=ref(null)
+let edgeObserver, barHeight=0
+const topEdge = ()=>barHeight + dockHeight.value + 12
 function manual(){ if(running.value || currentAudio.value.length)follow.value=false }
 function manualKey(e){
   if(['PageDown','PageUp','Home','End','ArrowDown','ArrowUp'].includes(e.key))manual()
@@ -120,18 +123,20 @@ function track() {
   lastY = window.scrollY
   frame = null
   if (!list.value || !rows.value.length) return
+  const edge=topEdge()
+  const visible=visibleItems(edge,innerHeight)
+  const at=el=>rows.value[Number(el.dataset.index)]
   let current = rows.value[0]
-  for (const [i, el] of Array.from(list.value.children).entries()) {
-    if (el.getBoundingClientRect().top > topEdge()+60) break
-    current = rows.value[i]
+  let audio=false
+  for (const {el,rect} of visible) {
+    const row=at(el)
+    if (!row) continue
+    if (rect.top<=edge+60 || el===visible[0].el) current=row
+    if (row.audio_clips?.length) audio=true
   }
   if (window.scrollY > 0 && window.scrollY+innerHeight >= document.documentElement.scrollHeight-2)
     current = rows.value.at(-1)
-  nearAudio.value = rows.value.some(row=>{
-    if(!row.audio_clips?.length)return false
-    const rect=node(row.id)?.getBoundingClientRect()
-    return rect && rect.top<innerHeight && rect.bottom>topEdge()
-  })
+  nearAudio.value = audio
   active.value = current.id
   if (failure.value || loading.value) return
   const rect = list.value.getBoundingClientRect()
@@ -143,7 +148,19 @@ watch(() => items.value.length, schedule)
 onMounted(() => {
   const index = Math.max(0,items.value.findIndex(i => i.id === props.initialId))
   openPage(index,0,index>0)
-  observer=new ResizeObserver(()=>{dockHeight.value=dock.value?.offsetHeight || 0})
+  const bar=document.querySelector('.exam-bar')
+  function measure() {
+    dockHeight.value=dock.value?.offsetHeight || 0
+    barHeight=bar?.offsetHeight || 0
+    schedule()
+  }
+  measure()
+  observer=new ResizeObserver(measure)
+  if (bar) observer.observe(bar)
+  if (window.IntersectionObserver) {
+    edgeObserver=new IntersectionObserver(schedule,{rootMargin:'240px 0px 550px'})
+    for (const el of [topMarker.value,bottomMarker.value]) if(el)edgeObserver.observe(el)
+  }
   if(dock.value)observer.observe(dock.value)
   for(const event of ['wheel','touchmove'])window.addEventListener(event,manual,{passive:true})
   window.addEventListener('keydown',manualKey)
@@ -153,6 +170,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   observer?.disconnect()
+  edgeObserver?.disconnect()
   for(const event of ['wheel','touchmove'])window.removeEventListener(event,manual)
   window.removeEventListener('keydown',manualKey)
   cancelAnimationFrame(frame)
@@ -183,12 +201,13 @@ function readAgain(index) {
           @position="onPosition" @running="running=$event" @locate="locateAudio" />
       </div>
       <button v-if="first" class="secondary" :disabled="loading" @click="openPage(first-1,-1)">↑ 加载前面的题目</button>
+      <div ref="topMarker" aria-hidden="true"></div>
       <div ref="list" class="exam-paper" lang="ja">
-        <article v-for="(item,i) in rows" :key="item.id" class="question-panel" :data-item="item.id" :class="{listening:currentAudio.includes(item.id)}">
+        <article v-for="(item,i) in rows" :key="item.id" class="question-panel" :data-item="item.id" :data-index="i" :class="{listening:currentAudio.includes(item.id)}">
           <PaperHeading v-if="!sameGroup(item,rows[i-1])" :title="numberOf(item).title" :instructions="item.instructions"/>
           <QuestionItem taking-exam :item="item" :number="numberOf(item)" :selected="item.selected_option_id"
-            :material-visible="!shared(item,rows[i-1])" :disabled="busy || saving.has(item.id) || !canAnswer(attempt,item)"
-            :personal="!guest" :favorite="item.favorite" :fav-busy="favBusy" stream
+            :material-visible="!shared(item,rows[i-1])" :disabled="busy || (guest && saving.has(item.id)) || !canAnswer(attempt,item)"
+            :personal="!guest" :favorite="item.favorite" stream
             @choose="$emit('answer',item,$event)" @favorite="$emit('favorite',item)">
             <span v-if="currentAudio.includes(item.id)" class="signal" :class="{running}">
               <i></i><i></i><i></i>{{running?'正在播放':'已暂停'}}
@@ -196,10 +215,11 @@ function readAgain(index) {
             <button v-if="shared(item,rows[i-1])" class="text-button" @click="readAgain(i)">↑ 回看材料</button>
             <span v-if="saving.has(item.id)" class="muted">保存中…</span>
           </QuestionItem>
-          <p v-if="errors.has(item.id)" role="alert" class="error">{{errors.get(item.id)}}，请重新选择答案。</p>
+          <p v-if="errors.has(item.id)" role="alert" class="error">{{errors.get(item.id)}}。</p>
           <small v-if="!canAnswer(attempt,item)" class="muted">本题已锁定，不能修改答案。</small>
         </article>
       </div>
+      <div ref="bottomMarker" aria-hidden="true"></div>
       <p v-if="loading" role="status">正在加载题目…</p>
       <button v-else-if="!failure && end<items.length" class="secondary" @click="openPage(end,1)">继续加载 ↓</button>
       <p v-else-if="!failure" class="muted">已到本阶段末尾</p>

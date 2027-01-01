@@ -1,5 +1,5 @@
 import { practiceLink } from './practice.js'
-import { skills } from './domain.js'
+import { skills, isExam } from './domain.js'
 
 export const sections = [
   { label:'', entries:[{to:'/', icon:'home', name:'学习首页'}] },
@@ -35,5 +35,6 @@ export function attemptPath(row) {
     const target=practiceLink(row)
     return {path:target.path,query:{...target.query,round:row.id,level:row.level}}
   }
+  if (row.status==='active' && isExam(row.mode)) return {path:'/attempts/'+row.id,state:{continueExam:row.id}}
   return '/attempts/'+row.id+(row.status==='submitted'?'/result':'')
 }

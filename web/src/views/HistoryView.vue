@@ -24,7 +24,7 @@ async function load(){
   list.reset()
   await list.next()
 }
-watch([level,mode,status],load)
+watch([level,mode,status,()=>access.history_days],load)
 onMounted(async()=>{
   await list.fill(Math.max(1,depth))
   restore()
@@ -34,7 +34,7 @@ onMounted(async()=>{
   <section v-for="[label,group] in groups" :key="label">
     <h2>{{label}}</h2>
     <div class="panel">
-      <article class="list-row" v-for="row in group" :key="row.id">
+      <article class="list-row" v-for="row in group" :key="row.id" :data-list-anchor="row.id">
         <div class="name">
           <strong>{{recordTitle(row,{[row.practice_filter?.type_code]:row.type_name})}}{{row.without_listening?' · 不含听力':''}}</strong>
           <small>{{dateText(row.started_at)}}<span v-if="row.submitted_at"> 至 {{dateText(row.submitted_at)}}</span></small>

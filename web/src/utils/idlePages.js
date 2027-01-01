@@ -14,3 +14,10 @@ export function homeLayer(queue, page, level, personal) {
   queue.add('types', signal => types(level, signal), training)
   if (personal) queue.add('preferences', signal => preferences(level, signal), training)
 }
+
+export function homePriority(path='') {
+  if (path.startsWith('/papers/')) return ['page:papers','papers:'+path.split('/')[2]]
+  if (path.startsWith('/training/')) return ['page:training','types','preferences']
+  if (path.startsWith('/learning/')) return ['page:learning','catalogs']
+  return []
+}

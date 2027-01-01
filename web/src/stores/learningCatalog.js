@@ -1,3 +1,4 @@
+
 import { api } from '../api/client.js'
 import { createResources } from '../composables/useResource.js'
 import { adjustLearning, setRecent } from './dashboard.js'
@@ -29,7 +30,8 @@ export function resetCatalogs() {
   catalogs.clear()
 }
 
-export function invalidatePractice() {
+export function invalidatePractice(level,skill) {
+  if (level) return catalogs.get(level)?.invalidate([skill])
   for (const catalog of catalogs.values()) catalog.invalidate()
 }
 

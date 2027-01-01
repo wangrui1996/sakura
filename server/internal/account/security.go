@@ -260,7 +260,13 @@ func (s *service) reset(r p.Request) (any, error) {
 	}
 	return true, r.Tx(func(tx *sql.Tx) error {
 		var id int64
-		if e := tx.QueryRowContext(r.Context(), "update users set password_hash=$1 where email=$2 and email_verified returning id", hash, addr).Scan(&id); e != nil {
+		if e := tx.QueryRowContext(r.Context(), "select id from users where email=$1 and email_verified", addr).Scan(&id); e != nil {
+			return e
+		}
+		if e := p.LockLogin(r.Context(), tx, id); e != nil {
+			return e
+		}
+		if e := tx.QueryRowContext(r.Context(), "update users set password_hash=$1 where email=$2 and email_verified and id=$3 returning id", hash, addr, id).Scan(&id); e != nil {
 			return e
 		}
 		_, e := tx.ExecContext(r.Context(), "delete from user_sessions where user_id=$1", id)
@@ -271,7 +277,7 @@ func cleanup(ctx context.Context, db *sql.DB) {
 	ticker := time.NewTicker(10 * time.Minute)
 	defer ticker.Stop()
 	for {
-		for _, q := range []string{"delete from admin_sessions where expires_at<=now()", "delete from auth_challenges where expires_at<=now()", "delete from auth_limits where expires_at<=now()"} {
+		for _, q := range []string{"delete from exam_claims c where not exists(select from user_sessions s where s.scope=c.scope and s.expires_at>now())", "delete from admin_sessions where expires_at<=now()", "delete from auth_challenges where expires_at<=now()", "delete from auth_limits where expires_at<=now()"} {
 			if _, e := db.ExecContext(ctx, q); e != nil {
 				if ctx.Err() != nil {
 					return

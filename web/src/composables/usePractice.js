@@ -89,7 +89,7 @@ export function usePractice(){
       await router.replace({path:route.path,query:specialized?{skill:filter.value.skill}:{...filter.value}})
     }
   }
-  const {confirm,favorite}=usePracticeAnswer(personal,()=>id,summary)
+  const {confirm,favorite}=usePracticeAnswer(personal,()=>id,summary,items,()=>level)
   async function end(){
     if(loading.value || saving.value)return
     loading.value=true

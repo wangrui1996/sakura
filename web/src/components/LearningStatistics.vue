@@ -1,4 +1,7 @@
 <script setup>
+import { useChanges } from '../stores/mutations.js'
+import { useRequestScope } from '../composables/useRequestScope.js'
+const reads = useRequestScope()
 import { ref, watch } from 'vue'
 import { api } from '../api/client.js'
 import { auth } from '../stores/auth.js'
@@ -7,7 +10,10 @@ import PageState from './PageState.vue'
 const props=defineProps({level:{type:String,required:true}})
 const rows=ref([]),loading=ref(true),error=ref('')
 let seq=0
-async function load(){const n=++seq;loading.value=true;error.value='';try{const data=await api.learningStatistics({level:props.level});if(n===seq)rows.value=data}catch(e){if(n===seq)error.value=e.message}finally{if(n===seq)loading.value=false}}
+async function load(){const n=++seq;loading.value=true;error.value='';try{const data=await api.learningStatistics({level:props.level},reads.replace());if(n===seq)rows.value=data}catch(e){if(n===seq)error.value=e.message}finally{if(n===seq)loading.value=false}}
+useChanges(event=>{
+  if (event.level===props.level && ['grammar','vocabulary'].includes(event.kind)) load()
+})
 watch(()=>props.level,load,{immediate:true})
 </script>
 <template>

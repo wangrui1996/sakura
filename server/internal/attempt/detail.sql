@@ -103,7 +103,7 @@ summary AS (
     JOIN attempt_items AS item ON item.attempt_id = attempt.id
 )
 
-SELECT to_jsonb(attempt) || jsonb_build_object(
+SELECT (to_jsonb(attempt) - 'exam_key_hash' - 'session_version' - 'exam_scope') || jsonb_build_object(
     'sections', coalesce((
         SELECT jsonb_agg(to_jsonb(section) - 'sort_position' ORDER BY section.sort_position)
         FROM sections AS section
