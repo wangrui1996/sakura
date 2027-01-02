@@ -4,6 +4,10 @@ import { takeInitialNotice } from './stores/bootstrap.js'
 import { refreshAccess } from './stores/access.js'
 import { ask, toast } from './stores/feedback.js'
 import HomeView from './views/HomeView.vue'
+import { prepareCatalog } from './stores/learningCatalog.js'
+import { learningLevel, learningSkills } from './utils/learning.js'
+
+const learningPath = '/learning/:skill(' + learningSkills.join('|') + ')'
 
 // 在导入边界标记异常，不依赖浏览器的错误文案，也不缓存失败的 Promise。
 class PageLoadError extends Error {}
@@ -36,16 +40,16 @@ const routes = [
   { path: '/register', name: 'register', component: AuthView, meta: { authPage: true } },
   { path: '/forgot-password', name: 'reset', component: AuthView, meta: { authPage: true } },
   { path: '/', name: 'home', component: HomeView, meta: { notice:true, public: true } },
-  { path: '/learning/:skill(vocabulary|grammar)', name: 'learning', component: LearningView, meta: { notice:true, public: true } },
+  { path: learningPath, name: 'learning', component: LearningView, meta: { notice:true, public: true } },
   { path: '/learning/units/:id(\\d+)', name: 'learning-unit', component: LearningUnitView, meta: { notice:true, public: true } },
-  { path: '/learning/:skill(vocabulary|grammar)/items/:id(\\d+)', name: 'learning-item', component: LearningItemView, meta: { public: true } },
-  { path: '/learning/:skill(vocabulary|grammar)/my', name: 'learning-collection', component: LearningCollectionView, meta: { notice:true } },
+  { path: learningPath + '/items/:id(\\d+)', name: 'learning-item', component: LearningItemView, meta: { public: true } },
+  { path: learningPath + '/my', name: 'learning-collection', component: LearningCollectionView, meta: { notice:true } },
   { path: '/papers/:kind(mock|past)', name: 'papers', component: PapersView, meta: { access:true, notice:true, public: true } },
   { path: '/training/:mode(specialized)', name: 'training', component: TrainingView, meta: { access:true, public: true } },
   { path: '/training/:mode(mistakes|favorites)', name: 'personal-training', component: TrainingView, meta: { access:true } },
   { path: '/guest/practice', name: 'guest-practice', component: AttemptView, meta: { access:true, public: true, attempt:true } },
   { path: '/attempts/:id(\\d+)', name: 'attempt', component: AttemptView, meta: { access:true, attempt:true } },
-  { path: '/attempts/:id(\\d+)/result', name: 'result', component: AttemptView, meta: { access:true, attempt:true } },
+  { path: '/attempts/:id(\\d+)/result', name: 'result', component: lazyPage(() => import('./views/AttemptResultView.vue')), meta: { access:true, attempt:true } },
   { path: '/review/:kind(mistakes|favorites)', name: 'review', component: ReviewView, meta: { access:true, notice:true } },
   { path: '/history', name: 'history', component: HistoryView, meta: { access:true, notice:true } },
   { path: '/statistics', name: 'statistics', component: StatisticsView, meta: { access:true, notice:true } },
@@ -77,11 +81,17 @@ router.beforeEach(async to => {
   // 首页可先展示公共入口。其他页面仍需确认身份，避免按游客身份开始作答。
   if (to.name === 'home' && !auth.state.ready) return
   const initialized = auth.state.ready
+  // Public code can load during bootstrap. User-specific reads must wait for identity.
+  if (!initialized && to.name === 'learning') void LearningView().catch(() => {})
   await auth.init()
   if (auth.state.error && to.name !== 'home' && !to.meta.authPage) return { name: 'home' }
   if(auth.state.user?.role==='admin')return to.meta.admin?true:'/admin'
   if(to.meta.admin && auth.state.user)return '/'
   if (!to.meta.public && !to.meta.authPage && !auth.state.user) return { name: 'login', query: { next: to.fullPath } }
+  if (to.name === 'learning' && learningSkills.includes(to.params.skill)) {
+    const level = learningLevel(to.query.level, auth.level)
+    void prepareCatalog(level, !!auth.state.user, to.params.skill)
+  }
   if (to.meta.access && initialized) void refreshAccess(false)
   if (to.meta.authPage && auth.state.user) return { name: 'home' }
 })

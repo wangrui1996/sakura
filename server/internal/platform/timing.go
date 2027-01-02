@@ -68,14 +68,15 @@ func OpenDatabase(dsn string) (*sql.DB, error) {
 	return stdlib.OpenDB(*cfg), nil
 }
 
-func measure(r *http.Request, route string) (*http.Request, func(http.ResponseWriter, int)) {
+// Measure tracks database calls until response headers are written.
+func Measure(r *http.Request, route string) (*http.Request, func(http.ResponseWriter, int)) {
 	started := time.Now()
 	m := &metrics{route: route}
 	return r.WithContext(context.WithValue(r.Context(), metricsKey{}, m)), func(w http.ResponseWriter, status int) {
 		elapsed := time.Since(started)
 		// SQL durations are cumulative. Concurrent dashboard reads can exceed wall time.
 		db := float64(m.nanos.Load()) / 1e6
-		w.Header().Set("Server-Timing", fmt.Sprintf("app;dur=%.2f, db;dur=%.2f", float64(elapsed.Nanoseconds())/1e6, db))
+		w.Header().Set("Server-Timing", fmt.Sprintf("app;dur=%.2f, db;dur=%.2f, queries;desc=\"%d\"", float64(elapsed.Nanoseconds())/1e6, db, m.count.Load()))
 		if slowRequest > 0 && elapsed >= slowRequest {
 			log.Printf("slow_request route=%q status=%d duration=%s queries=%d db_ms=%.2f", route, status, elapsed, m.count.Load(), db)
 		}

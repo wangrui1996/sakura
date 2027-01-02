@@ -5,14 +5,21 @@ const reads = useRequestScope()
 import { ref, watch } from 'vue'
 import { api } from '../api/client.js'
 import { auth } from '../stores/auth.js'
-import { learningNames, catalogPath } from '../utils/learning.js'
+import { isLearningSkill, learningNames, catalogPath } from '../utils/learning.js'
 import PageState from './PageState.vue'
 const props=defineProps({level:{type:String,required:true}})
 const rows=ref([]),loading=ref(true),error=ref('')
-let seq=0
-async function load(){const n=++seq;loading.value=true;error.value='';try{const data=await api.learningStatistics({level:props.level},reads.replace());if(n===seq)rows.value=data}catch(e){if(n===seq)error.value=e.message}finally{if(n===seq)loading.value=false}}
+function load() {
+  loading.value = true
+  error.value = ''
+  return reads.runLatest(signal => api.learningStatistics({level:props.level}, signal), {
+    success: data => { rows.value = data },
+    failure: e => { error.value = e.message },
+    finish: () => { loading.value = false }
+  })
+}
 useChanges(event=>{
-  if (event.level===props.level && ['grammar','vocabulary'].includes(event.kind)) load()
+  if (event.level===props.level && isLearningSkill(event.kind)) load()
 })
 watch(()=>props.level,load,{immediate:true})
 </script>

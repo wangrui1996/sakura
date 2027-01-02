@@ -23,11 +23,11 @@ export function createLearningSession(api, batchGraceMs = 65) {
     const unit = { ...session.unit, last_item_id: session.last ?? session.unit.last_item_id }
     prepared = {
       id: session.id, controller: new AbortController(), expires: session.expires,
-      promise: Promise.resolve([unit, session.rows])
+      promise: Promise.resolve({unit, items: session.rows})
     }
   }
   function readUnit(id, signal) {
-    return Promise.all([api.learningUnit(id, signal), api.learningItems(id, {}, signal)])
+    return api.learningUnitPage(id, signal)
   }
   function prepare(id, signal) {
     if (prepared?.id === id && prepared.expires > Date.now()) return prepared.promise
@@ -35,8 +35,10 @@ export function createLearningSession(api, batchGraceMs = 65) {
     const controller = new AbortController()
     const entry = { id, controller, expires: Date.now() + 60000 }
     prepared = entry
-    const combined = AbortSignal.any([controller.signal, signal, AbortSignal.timeout(15000)])
-    entry.promise = readUnit(id, backgroundRead(combined)).catch(error => {
+    const sources = [controller.signal, AbortSignal.timeout(15000)]
+    if (signal) sources.push(signal)
+    const combined = AbortSignal.any(sources)
+    entry.promise = readUnit(id, signal ? backgroundRead(combined) : combined).catch(error => {
       controller.abort()
       if (prepared === entry) prepared = undefined
       throw error
@@ -85,7 +87,7 @@ export function createLearningSession(api, batchGraceMs = 65) {
     if (!session.ready) {
       const { signal } = session.controller
       session.ready = acquire(id, signal)
-        .then(([unit, rows]) => {
+        .then(({unit, items: rows}) => {
           session.expires = Date.now() + 60000
           session.unit = unit
           session.skill = unit.skill

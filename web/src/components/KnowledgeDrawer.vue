@@ -3,7 +3,7 @@ import { useRequestScope } from '../composables/useRequestScope.js'
 const reads = useRequestScope()
 import { ref,onMounted,onBeforeUnmount } from 'vue'
 import {api} from '../api/client.js'
-import {myItems,useItemProgress} from '../composables/useLearning.js'
+import {useItemProgress} from '../composables/useItemProgress.js'
 import LearningActions from './LearningActions.vue'
 import JapaneseText from './JapaneseText.vue'
 const props=defineProps({attempt:Object,question:Number,personal:Boolean})
@@ -11,17 +11,17 @@ defineEmits(['close'])
 const dialog=ref(null),points=ref([]),loading=ref(true),failure=ref('')
 const {update,error}=useItemProgress()
 const {unit_id,level,unit_skill:skill}=props.attempt
-async function load(){
-  const signal=reads.replace()
-  loading.value=true
-  failure.value=''
-  try{
-    const filter={question_id:props.question}
-    points.value=props.personal
-      ? await myItems(skill,{level,unit_id,...filter},signal)
-      : await api.learningItems(unit_id,filter,signal)
-  }catch(e){failure.value=e.message}
-  finally{loading.value=false}
+function load() {
+  loading.value = true
+  failure.value = ''
+  const filter = { question_id:props.question }
+  return reads.runLatest(signal => props.personal
+    ? api.myLearningItems(skill, { level, unit_id, ...filter }, signal)
+    : api.learningItems(unit_id, filter, signal), {
+    success: rows => { points.value = rows },
+    failure: e => { failure.value = e.message },
+    finish: () => { loading.value = false }
+  })
 }
 function toggle(point,field){
   point.level = level

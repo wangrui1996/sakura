@@ -73,7 +73,7 @@ func (a API) RouteLimit(pattern string, private bool, limit int64, h Handler) {
 func (a API) Authorized(pattern string, limit int64, check func(*Request) error, h Handler) {
 
 	a.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		r, report := measure(r, pattern)
+		r, report := Measure(r, pattern)
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		req := Request{Request: r, DB: a.DB, writer: w}
 		var err error
@@ -102,18 +102,12 @@ func (a API) Authorized(pattern string, limit int64, check func(*Request) error,
 			default:
 				log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 			}
-			payload := map[string]string{"error": message}
-			var coded CodedFailure
-			if errors.As(err, &coded) {
-				payload["code"] = coded.Code
-			}
-			out = payload
+			out = problem(err, status, message)
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		report(w, status)
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(out)
+		writeJSON(w, r, status, out)
 	})
 }
 func (r Request) Decode(v any) error {
@@ -164,7 +158,12 @@ func (r Request) List(query string, args ...any) (json.RawMessage, error) {
 	return Object(r.Context(), r.DB, fmt.Sprintf("select coalesce(json_agg(row_to_json(x)),'[]') from (%s) x", query), args...)
 }
 func (r Request) Tx(fn func(*sql.Tx) error) error {
-	tx, e := r.DB.BeginTx(r.Context(), nil)
+	return WithTx(r.Context(), r.DB, nil, fn)
+}
+
+// WithTx runs a transaction on the caller's database or login-guarded connection.
+func WithTx(ctx context.Context, db Database, opts *sql.TxOptions, fn func(*sql.Tx) error) error {
+	tx, e := db.BeginTx(ctx, opts)
 	if e != nil {
 		return e
 	}
@@ -177,8 +176,8 @@ func (r Request) Tx(fn func(*sql.Tx) error) error {
 
 func (r *Request) loadUser(hash []byte) error {
 	u := &r.User
-	var renew bool
-	e := r.DB.QueryRowContext(r.Context(), `select s.scope::text,(s.expires_at<now()+interval '7 days' and s.expires_at<s.absolute_expiry),u.id,u.login_name,u.target_level,u.email,u.email_verified,coalesce(u.membership_expires_at>now(),false) from users u join user_sessions s on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now()`, hash).Scan(&u.Scope, &renew, &u.ID, &u.Name, &u.Level, &u.Email, &u.Verified, &u.Member)
+	var renew, touch bool
+	e := r.DB.QueryRowContext(r.Context(), `select s.scope::text,(u.last_active_at is null or u.last_active_at<now()-interval '60 seconds'),(s.expires_at<now()+interval '7 days' and s.expires_at<s.absolute_expiry),u.id,u.login_name,u.target_level,u.email,u.email_verified,coalesce(u.membership_expires_at>now(),false) from users u join user_sessions s on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now()`, hash).Scan(&u.Scope, &touch, &renew, &u.ID, &u.Name, &u.Level, &u.Email, &u.Verified, &u.Member)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil
 	}
@@ -186,15 +185,31 @@ func (r *Request) loadUser(hash []byte) error {
 		return e
 	}
 	u.Role = "user"
-	if renew && (r.Header.Get("X-Session-Scope") == u.Scope || r.URL.Path == "/api/v1/bootstrap") && r.URL.Path != "/api/v1/auth/logout" {
+	// Identity checks, background reads and heartbeats do not extend a login.
+	if r.Header.Get("X-Session-Scope") != u.Scope || r.Header.Get("X-Sakura-Activity") != "1" ||
+		strings.HasPrefix(r.URL.Path, "/api/v1/auth/") || r.URL.Path == "/api/v1/bootstrap" ||
+		(r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/session")) {
+		return nil
+	}
+	if renew {
 		_, e = r.DB.ExecContext(r.Context(), `update user_sessions set expires_at=least(absolute_expiry,now()+interval '30 days')
  where token_hash=$1 and expires_at>now() and expires_at<now()+interval '7 days'`, hash)
 		if e != nil {
 			return e
 		}
 	}
-	_, e = r.DB.ExecContext(r.Context(), `update users set last_active_at=now() where id=$1 and (last_active_at is null or last_active_at<now()-interval '60 seconds')`, u.ID)
+	if !touch {
+		return nil
+	}
+	_, e = r.DB.ExecContext(r.Context(), `update users set last_active_at=now() where id=$1 and (last_active_at is null or last_active_at<now()-interval '60 seconds') and exists(select from user_sessions where token_hash=$2 and expires_at>now())`, u.ID, hash)
 	return e
 }
 
 func (a API) Identify(r *Request) error { return r.identify(false) }
+
+func (r Request) RateLimited(seconds int) error {
+	if r.writer != nil {
+		r.writer.Header().Set("Retry-After", strconv.Itoa(seconds))
+	}
+	return Failure{429, "请求过于频繁，请稍后再试"}
+}

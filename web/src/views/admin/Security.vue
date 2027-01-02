@@ -52,7 +52,7 @@ function submit(action) {
     <template v-if="section === 'account'">
       <h2>admin</h2>
       <p>密码由部署环境的 ADMIN_TOKEN 设置。邮件服务{{ data.Mail.Enabled ? '已启用' : '未启用' }}。</p>
-      <label>管理员邮箱<input type="email" v-model.trim="data.Email" :disabled="wasOn" /></label>
+      <label>管理员邮箱<input :required="data.Mail.Verify || data.MFA" type="email" v-model.trim="data.Email" :disabled="wasOn" /></label>
       <label
         ><input
           type="checkbox"
@@ -60,6 +60,7 @@ function submit(action) {
           :disabled="!data.Mail.Enabled || !data.Email"
         />登录时验证邮箱</label
       >
+      <small v-if="data.Mail.Verify">注册验证已开启，清空管理员邮箱前请先关闭注册验证。</small>
       <small>默认关闭。开启前请先配置邮件服务并验证收件地址。更换邮箱前请关闭验证并保存。</small>
     </template>
     <template v-else>
@@ -83,9 +84,10 @@ function submit(action) {
         ><input
           type="checkbox"
           v-model="data.Mail.Verify"
-          :disabled="!data.Mail.Enabled"
+          :disabled="!data.Mail.Enabled || (!data.Email && !data.Mail.Verify)"
         />注册时验证邮箱并开启密码找回</label
       >
+      <small v-if="!data.Email">请先在管理员账号中保存邮箱，再启用注册验证和密码找回。</small>
       <label>测试收件邮箱<input type="email" :disabled="wasOn" v-model.trim="recipient" /></label>
       <small v-if="wasOn">登录验证已开启。先用本次配置发送测试邮件，输入管理员邮箱收到的验证码后保存。</small>
     </template>

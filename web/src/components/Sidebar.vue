@@ -13,7 +13,7 @@ const current = computed(() => entries.value.find(entry => entry.key === selecte
 watch(current, entry => { if (!entry) selected.value = '' })
 function openSite(key) {
   selected.value = key
-  refresh()
+  refresh(false)
 }
 const props = defineProps({ compact:Boolean, drawer:Boolean })
 const emit = defineEmits(['toggle','close'])

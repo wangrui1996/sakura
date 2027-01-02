@@ -65,7 +65,7 @@ func load(r p.Request) (any, error) {
 			return review.Recent(r, access.HistoryDays)
 		}})
 	}
-	if want["abilities"] && access.Statistics && grantErr == nil {
+	if want["abilities"] && access.CanViewStatistics && grantErr == nil {
 		keys := []string{"abilities"}
 		if want["summary"] {
 			keys = append(keys, "summary")

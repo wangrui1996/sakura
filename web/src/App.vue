@@ -1,4 +1,5 @@
 <script setup>
+import { access,refreshAccess } from './stores/access.js'
 import { installPageData } from './stores/pageData.js'
 import Notice from './components/Notice.vue'
 import FeedbackHost from './components/FeedbackHost.vue'
@@ -35,7 +36,7 @@ async function logout(){
 <template>
   <FeedbackHost/>
   <div v-if="auth.state.ended" class="panel" role="alert">
-    当前登录已过期或账号已在其他设备登录，请重新登录。
+    {{auth.state.ended}}
     <RouterLink to="/login">重新登录</RouterLink> · <RouterLink to="/">返回首页</RouterLink>
     <button class="text-button" @click="auth.state.ended=false">关闭</button>
   </div>
@@ -61,6 +62,9 @@ async function logout(){
       </header>
       <main class="main">
         <Notice v-if="showNotice"/>
+        <p v-if="route.meta.access && !inExam && ['stale','unavailable'].includes(access.status)" class="muted" role="status">
+          暂时无法确认当前权限。<button class="text-button" @click="refreshAccess()">重新确认</button>
+        </p>
         <p v-if="error" class="error" role="alert">{{error}}</p>
         <RouterView v-slot="{ Component }">
           <component v-if="route.meta.public || auth.state.user" :is="Component" :key="pageKey"/>

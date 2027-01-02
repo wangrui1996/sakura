@@ -1,17 +1,17 @@
-import { transient } from '../api/transport.js'
+import { transient } from '../api/retryPolicy.js'
 
 // One in-flight write per flag. Only the last caller publishes completion.
 // A failed write may have reached the server, so a newer intent always retries.
 export function createFlagQueue() {
   const jobs = new Map()
-  return function toggle(key, initial, { apply, save, verify, valid = () => true }) {
+  return function toggle(key, initial, { apply, save, verify, target, valid = () => true }) {
     let job = jobs.get(key)
     if (!job) {
       job = { confirmed:!!initial, desired:!!initial, revision:0 }
       jobs.set(key,job)
     }
     const revision = ++job.revision
-    job.desired = !job.desired
+    job.desired = target ?? !job.desired
     job.apply = apply
     job.save = save
     apply(job.desired)

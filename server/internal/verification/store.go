@@ -61,20 +61,20 @@ func (s Store) Check(r p.Request, purpose, subject, code string) error {
 	}
 	return e
 }
-func hit(r p.Request, key string, seconds int) (int, error) {
-	var count int
+func hit(r p.Request, key string, seconds int) (int, int, error) {
+	var count, wait int
 	e := r.DB.QueryRowContext(r.Context(), `insert into auth_limits values($1,1,now()+make_interval(secs=>$2))
  on conflict(bucket) do update set hits=case when auth_limits.expires_at<=now() then 1 else auth_limits.hits+1 end,
- expires_at=case when auth_limits.expires_at<=now() then excluded.expires_at else auth_limits.expires_at end returning hits`, key, seconds).Scan(&count)
-	return count, e
+ expires_at=case when auth_limits.expires_at<=now() then excluded.expires_at else auth_limits.expires_at end returning hits,greatest(1,ceil(extract(epoch from expires_at-now()))::int)`, key, seconds).Scan(&count, &wait)
+	return count, wait, e
 }
 func Limit(r p.Request, key string, seconds, max int) error {
-	n, e := hit(r, key, seconds)
+	n, wait, e := hit(r, key, seconds)
 	if e != nil {
 		return e
 	}
 	if n > max {
-		return p.Failure{Status: 429, Msg: "请求过于频繁，请稍后再试"}
+		return r.RateLimited(wait)
 	}
 	return nil
 }

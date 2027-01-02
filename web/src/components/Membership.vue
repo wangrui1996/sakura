@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { access, refreshAccess } from '../stores/access.js'
-import { request, query } from '../api/client.js'
+import { api, request, query } from '../api/client.js'
 const c = computed(() => access.membership),
   info = ref(null),
   page = ref(1),
@@ -10,21 +10,29 @@ const c = computed(() => access.membership),
   error = ref(''),
   msg = ref('')
 const date = (s) => new Date(s).toLocaleString()
+let loadVersion = 0
 async function load(n = 1) {
+  const version = ++loadVersion
   if (!c.value.Enabled || !c.value.Show) return
   try {
-    info.value = await request('/me/membership' + query({ page: n }))
+    const result = await request('/me/membership' + query({ page: n }))
+    if (version !== loadVersion) return
+    info.value = result
     page.value = n
   } catch (e) {
-    error.value = e.message
+    if (version === loadVersion && e.name !== 'AbortError') error.value = e.message
   }
 }
-onMounted(() => load())
+watch(() => c.value.Enabled && c.value.Show, enabled => {
+  if (enabled) void load()
+  else { loadVersion++; info.value = null }
+}, { immediate: true })
 async function redeem() {
+  if (busy.value) return
   busy.value = true
   msg.value = error.value = ''
   try {
-    await request('/me/redeem', { method: 'POST', body: { code: code.value } })
+    await api.redeem(code.value)
     code.value = ''
     msg.value = c.value.Success
     await Promise.all([load(), refreshAccess()])

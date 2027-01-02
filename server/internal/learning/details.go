@@ -10,10 +10,7 @@ func unitKind(r p.Request, id any) (itemKind, error) {
 	if err := r.DB.QueryRowContext(r.Context(), "select skill from learning_units where id=$1", id).Scan(&skill); err != nil {
 		return itemKind{}, err
 	}
-	if skill == "grammar" {
-		return grammar, nil
-	}
-	return vocabulary, nil
+	return kindFor(skill)
 }
 
 // Only server-defined predicates are used. Counts and practice must agree.

@@ -1,6 +1,9 @@
 package learning
 
-import p "sakura/server/internal/platform"
+import (
+	p "sakura/server/internal/platform"
+	"sakura/server/internal/question"
+)
 
 // $1 is the session user (zero for guests). Scope the shared aggregates
 // before joining any items, papers or attempt history.
@@ -23,7 +26,7 @@ const paperCounts = `, unit_papers as (
 
 const practiceCounts = `, scored as (
     select a.unit_id,a.id,a.submitted_at,
-        round(100.0*count(*) filter(where i.result='correct')/count(*),2) accuracy
+        ` + question.AccuracyPercent + ` accuracy
     from selected_units u join attempts a on a.unit_id=u.id and a.level=u.level
     join attempt_items i on i.attempt_id=a.id
     where a.user_id=$1 and a.mode='unit_practice' and a.practice_filter is null
@@ -49,12 +52,13 @@ const unitFrom = ` from selected_units u
     left join counts c on c.unit_id=u.id
     left join unit_papers p on p.unit_id=u.id`
 
-const personalUnits = progressCounts + paperCounts + practiceCounts + `
-    select ` + unitColumns + `,
+var personalUnits = progressCounts + paperCounts + practiceCounts + " select " + personalSelect
+
+var personalSelect = unitColumns + `,
         coalesce(c.learned,0) learned_count,coalesce(c.favorite,0) favorite_count,
-        coalesce(round(100.0*c.learned/nullif(c.total,0),2),0) completion_percent,
+        ` + completionPercent("c.learned", "c.total") + ` completion_percent,
         coalesce(c.total>0 and c.learned=c.total,false) is_completed,
-        pos.viewed_at,coalesce(pos.vocabulary_id,pos.grammar_id) last_item_id,
+        pos.viewed_at,` + positionOrder + `,coalesce(pos.vocabulary_id,pos.grammar_id) last_item_id,
         coalesce(s.practice_count,0) practice_count,a.active_attempt_id,
         s.latest_accuracy_percent,s.best_accuracy_percent` + unitFrom + `
     left join learning_positions pos on pos.user_id=u.viewer_id and pos.unit_id=u.id
@@ -62,11 +66,11 @@ const personalUnits = progressCounts + paperCounts + practiceCounts + `
     left join active a on a.unit_id=u.id`
 
 // Guests do not need any joins with user data.
-const publicUnits = `, counts as (
-    select i.unit_id,count(*) total from vocabulary_items i join selected_units u on u.id=i.unit_id group by i.unit_id
-    union all
-    select i.unit_id,count(*) total from grammar_points i join selected_units u on u.id=i.unit_id group by i.unit_id
-)` + paperCounts + ` select ` + unitColumns + unitFrom
+func (k itemKind) publicCounts() string {
+	return "select i.unit_id,count(*) total from " + k.table + " i join selected_units u on u.id=i.unit_id group by i.unit_id"
+}
+
+var publicUnits = ", counts as (" + unionKinds(itemKind.publicCounts) + ")" + paperCounts + ` select ` + unitColumns + unitFrom
 
 func units(r p.Request) (any, error)         { return listUnits(r, publicUnits) }
 func progressUnits(r p.Request) (any, error) { return listUnits(r, personalUnits) }

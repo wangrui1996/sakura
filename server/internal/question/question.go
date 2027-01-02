@@ -142,8 +142,8 @@ func analysis(r p.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !access.Analysis {
-		return nil, p.Failure{Status: 403, Msg: "当前账号没有精读权限"}
+	if !access.CanViewAnalysis {
+		return nil, p.BusinessError(403, "MEMBERSHIP_REQUIRED", "当前账号没有精读权限")
 	}
 	return p.Object(r.Context(), r.DB, `select json_build_object('content',a.content)
  from reading_analyses a where a.material_id=$1 and exists(

@@ -1,5 +1,5 @@
-import * as options from '../stores/entryData.js'
-import { practiceRow, usePracticeAnswer } from './usePracticeAnswer.js'
+import * as options from '../stores/catalogEntries.js'
+import { practiceRow, usePracticeAnswer } from '../features/attempt/composables/usePracticeAnswer.js'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client.js'

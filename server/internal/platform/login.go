@@ -17,7 +17,7 @@ type Database interface {
 	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 }
 
-func expired() error {
+func SessionReplaced() error {
 	return CodedFailure{Failure: Failure{401, "登录已失效，请重新登录"}, Code: "SESSION_REPLACED"}
 }
 
@@ -66,7 +66,7 @@ func (a API) dispatch(r Request, h Handler) (any, error) {
 		return nil, e
 	}
 	if !ok {
-		return nil, expired()
+		return nil, SessionReplaced()
 	}
 	r.DB = conn
 	return h(r)

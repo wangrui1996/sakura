@@ -1,22 +1,21 @@
+import { createResource,ttl } from '../core/resource/resource.js'
+import { lifecycle } from '../stores/pageLifecycle.js'
 import { computed, onMounted, onUnmounted, shallowRef } from 'vue'
 import { api } from '../api/client.js'
 
 const providers = { wechat: '微信支付', alipay: '支付宝' }
 const config = shallowRef(null)
-let pending
-let revision = 0
+const site=createResource(signal=>api.site(signal),{lifetime:ttl.site})
 export function setSite(data) {
-  revision++
-  config.value = data || null
+  if(data) site.set(data)
+  else site.clear()
+  config.value=data || null
 }
-
-function refresh() {
-  const n = revision
-  if (!pending) pending = api.site()
-    .then(data => { if (revision === n) setSite(data) })
-    .catch(() => { if (revision === n) setSite(null) })
-    .finally(() => { pending = null })
-  return pending
+async function refresh(force=true) {
+  try {
+    const data=await (force ? site.refresh() : site.load())
+    if(site.data===data) config.value=data
+  } catch { /* Keep the last published configuration on a transient failure. */ }
 }
 
 const entries = computed(() => {
@@ -32,9 +31,10 @@ const entries = computed(() => {
 })
 
 export function useSite() {
+  let unsubscribe
   onMounted(() => {
-    window.addEventListener('focus', refresh)
+    unsubscribe=lifecycle().subscribe({priority:3,resume:()=>refresh(false)})
   })
-  onUnmounted(() => window.removeEventListener('focus', refresh))
+  onUnmounted(() => unsubscribe?.())
   return { entries, refresh }
 }

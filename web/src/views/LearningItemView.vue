@@ -4,8 +4,9 @@ import { computed, ref, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '../api/client.js'
 import { useRoute,useRouter } from 'vue-router'
 import { auth } from '../stores/auth.js'
-import { learningNames, relatedNames, listValue, itemPath, unitPath, recentUnit, matchRelated } from '../utils/learning.js'
-import { useItemProgress, useLearningPractice } from '../composables/useLearning.js'
+import { learningOrigin, learningNames, relatedNames, listValue, itemPath, unitPath, recentUnit, matchRelated } from '../utils/learning.js'
+import { useLearningPractice } from '../composables/useLearningPractice.js'
+import { useItemProgress } from '../composables/useItemProgress.js'
 import LearningActions from '../components/LearningActions.vue'
 import JapaneseText from '../components/JapaneseText.vue'
 import PaperFrame from '../components/PaperFrame.vue'
@@ -21,7 +22,7 @@ const personal=computed(()=>!!auth.state.user), content=computed(()=>detail.valu
 const index=computed(()=>siblings.value.findIndex(r=>r.id===id)), previous=computed(()=>index.value>0?siblings.value[index.value-1]:null), next=computed(()=>index.value>=0?siblings.value[index.value+1]:null)
 const {error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
 const router=useRouter()
-const origin=typeof route.query.from==='string' && /^\/(learning\/(units\/\d+|(grammar|vocabulary)\/my)|review\/favorites)(\?|$)/.test(route.query.from)?route.query.from:''
+const origin = learningOrigin(route.query.from)
 const back=computed(()=>origin||unitPath(item.value.unit_id))
 const link=id=>({path:itemPath(skill,id),query:origin?{from:origin}:{}})
 const meaning=ref(true),translations=ref(true),exceptions=ref(new Set())

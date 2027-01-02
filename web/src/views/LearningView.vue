@@ -15,7 +15,9 @@ const { data: rows, loading, error, retry: load } = toRefs(useLearningCatalog(le
 const total=computed(()=>rows.value.reduce((sum,u)=>sum+Number(u.item_count||0),0))
 const learned=computed(()=>rows.value.reduce((sum,u)=>sum+Number(u.learned_count||0),0))
 const recent = computed(()=>{
-  const last=rows.value.filter(row=>row.viewed_at).sort((a,b)=>Date.parse(b.viewed_at)-Date.parse(a.viewed_at))[0]
+  const last=rows.value.filter(row=>row.viewed_at).sort((a,b)=>Number(!!b.localPosition)-Number(!!a.localPosition) ||
+    (!b.localPosition && (b.scope_at||b.viewed_at).localeCompare(a.scope_at||a.viewed_at)) ||
+    (b.viewed_seq||0)-(a.viewed_seq||0) || b.id-a.id)[0]
   return last?.id || recentUnit(auth.state.user?.id,level,skill)
 })
 const { hover, leave } = useUnitPrediction(rows, recent)

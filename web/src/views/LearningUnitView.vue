@@ -2,10 +2,11 @@
 import { useNextLayer } from '../prefetch/index.js'
 import { useLearningSession } from '../composables/useLearningSession.js'
 import { computed, nextTick, ref, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { auth } from '../stores/auth.js'
 import { learningNames, itemPath, catalogPath } from '../utils/learning.js'
-import { useItemProgress, useLearningPractice } from '../composables/useLearning.js'
+import { useLearningPractice } from '../composables/useLearningPractice.js'
+import { useItemProgress } from '../composables/useItemProgress.js'
 import PageState from '../components/PageState.vue'
 import LearningPanel from '../components/LearningPanel.vue'
 const learning = useLearningSession()
@@ -18,6 +19,13 @@ const resume = ref(cached?.last ?? cached?.unit.last_item_id)
 const nextItem=computed(()=>rows.value.find(r=>r.id===resume.value)||rows.value.find(r=>!r.is_learned)||rows.value[0])
 const {error:saveError,update}=useItemProgress(), {busy:practiceBusy,error:practiceError,start}=useLearningPractice()
 function jumpToPractice(){ document.getElementById('unit-practice')?.scrollIntoView({block:'center'}) }
+// A fast tap may precede the first idle callback. Reuse the same batch as
+// the background path so the next word is also ready after navigation.
+onBeforeRouteLeave(to => {
+  const session = learning.loaded(id)
+  if (session && to.name === 'learning-item' && to.params.skill === session.skill &&
+      session.index.has(Number(to.params.id))) learning.prefetch(session)
+})
 useNextLayer(() => !!unit.value && !loading.value, (queue, page) => {
   const session = learning.loaded(id)
   if (!session) return

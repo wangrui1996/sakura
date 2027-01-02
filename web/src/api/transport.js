@@ -1,3 +1,5 @@
+import { transient } from './retryPolicy.js'
+export { backgroundRead,requestPolicy } from './requestPolicy.js'
 export class ApiError extends Error {
   constructor(message, status = 0, kind = 'http') {
     super(message)
@@ -5,29 +7,6 @@ export class ApiError extends Error {
     this.status = status
     this.kind = kind
   }
-}
-
-const backgroundSignals = new WeakSet()
-export function backgroundRead(signal) {
-  backgroundSignals.add(signal)
-  return signal
-}
-export function requestPolicy(path, method, blob, signal) {
-  if (signal && backgroundSignals.has(signal)) return { timeout:15000, retries:0 }
-  if (blob) return { timeout:60000, retries:0 }
-  if (method === 'GET') {
-    if (path === '/auth/captcha') return { timeout:10000, retries:0 }
-    return { timeout:path === '/bootstrap' ? 8000 : 10000, retries:1 }
-  }
-  let timeout = 15000
-  if (path.endsWith('/answer')) timeout = 10000
-  if (/^\/me\/(favorites|grammar|vocabulary)\//.test(path)) timeout = 8000
-  if (/\/(submit|end)$/.test(path)) timeout = 20000
-  return { timeout, retries:0 }
-}
-
-export function transient(error) {
-  return ['network','timeout'].includes(error.kind) || [408,502,503,504].includes(error.status)
 }
 
 function pause(signal) {
@@ -55,13 +34,17 @@ export async function transport(url, init, policy, blob, valid) {
       signal.throwIfAborted()
       if (!response.ok) {
         let message = '请求失败（HTTP '+response.status+'）'
-        let code
+        let code,retryable,invalidIndices
         try {
           const body = await response.json()
           message = body.error || message
           code = body.code
+          retryable = body.retryable
+          invalidIndices=body.invalid_indices
         } catch {}
-        throw Object.assign(new ApiError(message,response.status),{code})
+        const delay=response.headers.get('Retry-After')
+        const retryAt=delay && (/^\d+$/.test(delay) ? Date.now()+Number(delay)*1000 : Date.parse(delay))
+        throw Object.assign(new ApiError(message,response.status),{code,retryAt,retryable,invalidIndices})
       }
       const data = blob ? await response.blob() : await response.json()
       signal.throwIfAborted()
@@ -74,7 +57,7 @@ export async function transport(url, init, policy, blob, valid) {
       if (error.name === 'AbortError') throw error
       if (error instanceof SyntaxError) throw new ApiError('服务器返回的数据格式异常',0,'format')
       const failure = error instanceof ApiError ? error : new ApiError('无法连接服务器，请检查网络',0,'network')
-      if (n >= policy.retries || !transient(failure) || !valid()) throw failure
+      if (n >= policy.retries || failure.retryAt>Date.now() || !transient(failure) || !valid()) throw failure
     }
   }
 }

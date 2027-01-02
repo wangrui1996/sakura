@@ -1,4 +1,5 @@
-import { takeInitialNotice } from './bootstrap.js'
+import { lifecycle } from '../stores/pageLifecycle.js'
+import { takeInitialNotice, noticeResource as notice } from './bootstrap.js'
 import { shallowRef, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { request } from '../api/client.js'
@@ -42,18 +43,15 @@ export function useNotice() {
   const current = shallowRef(null),
     failure = shallowRef('')
   const viewer = () => auth.state.user?.id || 0
-  let controller,
-    disposed = false
+  let disposed=false
   async function refresh(seed) {
-    controller?.abort()
-    const requestController = (controller = new AbortController())
+    if (seed!==undefined) notice.set(seed)
     const owner = viewer()
     try {
-      const item = seed === undefined ? await request('/notice', { signal: controller.signal }) : seed
+      const item = await notice.load()
       if (
-        requestController.signal.aborted ||
+        notice.data!==item ||
         disposed ||
-        controller !== requestController ||
         owner !== viewer()
       )
         return
@@ -68,7 +66,7 @@ export function useNotice() {
     const item = current.value,
       owner = viewer()
     if (!item) return
-    controller?.abort()
+    notice.set(null)
     current.value = null
     failure.value = ''
     if (!owner) {
@@ -84,6 +82,7 @@ export function useNotice() {
       await request('/notice/' + item.id + '/read', { method: 'POST' })
     } catch {
       if (!disposed && owner === viewer() && !current.value) {
+        notice.set(item)
         current.value = item
         failure.value = '未能保存已读状态，请再试一次。'
       }
@@ -91,10 +90,11 @@ export function useNotice() {
       pending.delete(key)
     }
   }
-  watch(viewer, () => {
+  watch(()=>auth.state.user?.session_scope, () => {
+    notice.clear()
     current.value = null
     failure.value = ''
-    refresh()
+    refresh(takeInitialNotice())
   })
   watch(
     () => route.fullPath,
@@ -102,15 +102,15 @@ export function useNotice() {
       if (route.meta.notice) refresh()
     },
   )
-  const focus = () => refresh()
+  let unsubscribe
   onMounted(() => {
     refresh(takeInitialNotice())
-    window.addEventListener('focus', focus)
+    unsubscribe=lifecycle().subscribe({priority:3,resume:()=>refresh()})
   })
   onUnmounted(() => {
     disposed = true
-    controller?.abort()
-    window.removeEventListener('focus', focus)
+    notice.cancel()
+    unsubscribe?.()
   })
   return { current, failure, dismiss }
 }

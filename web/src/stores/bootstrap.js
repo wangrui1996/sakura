@@ -1,8 +1,10 @@
-import { api } from '../api/client.js'
+import { createResource } from '../core/resource/resource.js'
+import { api, request } from '../api/client.js'
 import { setAccess } from './access.js'
 import { setSite } from './site.js'
 
 // Transfer the initial notice once. Later route/focus checks use the lightweight endpoint.
+export const noticeResource=createResource(signal=>request('/notice',{signal}))
 let initial
 export function takeInitialNotice() {
   const notice = initial
@@ -12,6 +14,7 @@ export function takeInitialNotice() {
 
 export function resetBootstrap() {
   pending = null
+  noticeResource.clear()
   initial = undefined
   setAccess(null)
   setSite(null)

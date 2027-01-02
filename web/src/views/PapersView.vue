@@ -1,8 +1,8 @@
 <script setup>
-import { enterExam } from '../composables/useExamOwnership.js'
+import { enterExam } from '../features/attempt/composables/useExamOwnership.js'
 import { useRequestScope } from '../composables/useRequestScope.js'
 const reads = useRequestScope()
-import { papers as defaultPapers } from '../stores/entryData.js'
+import { papers as defaultPapers } from '../stores/catalogEntries.js'
 import { useNextLayer } from '../prefetch/index.js'
 import { useListMemory } from '../composables/useListMemory.js'
 import CatalogEntry from '../components/CatalogEntry.vue'
@@ -16,7 +16,7 @@ import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute,useRouter } from 'vue-router'
 import { api } from '../api/client.js'
 import { auth } from '../stores/auth.js'
-import { guest } from '../utils/guestAttempt.js'
+import { guest } from '../features/attempt/services/guestAttempt.js'
 import PageState from '../components/PageState.vue'
 const route=useRoute(), router=useRouter(), kind=computed(()=>route.params.kind), title=computed(()=>kind.value==='mock'?'模拟考试':'历年真题')
 const year=ref(''), month=ref(''), rows=ref([]), loading=ref(true), error=ref(''), actionError=ref(''), busy=ref(false)

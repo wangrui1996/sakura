@@ -15,9 +15,15 @@ export function rowAt(offsets, y) {
   return lo
 }
 
+// Keep roughly half a screen outside the mobile viewport. Small lists and
+// wide layouts retain the original rendering behaviour.
+export function listBuffer(width, height, estimate) {
+  return width <= 680 ? Math.max(3, Math.min(8, Math.ceil(height / (2 * estimate)))) : 10
+}
+
 export function rangeFor(offsets, y, height, buffer = 10) {
   const length = offsets.length - 1
-  if (length <= 40) return { start:0, end:length, before:0, after:0 }
+  if (length <= Math.min(40, 4 * buffer)) return { start:0, end:length, before:0, after:0 }
   const start = Math.max(0, rowAt(offsets, y) - buffer)
   const end = Math.min(length, rowAt(offsets, y + height) + buffer + 1)
   return { start, end, before:offsets[start], after:offsets[length] - offsets[end] }

@@ -7,12 +7,12 @@ export function allowed(browser) {
 
 export function createScheduler(browser) {
   const waiting = new Map(), running = new Map()
-  let cancel, used = 0, limit = 2
+  let cancel, used = 0, limit = 2, navigating = false
   function pump() {
-    if (cancel || !waiting.size || used >= limit || browser.document.hidden || !allowed(browser)) return
+    if (navigating || cancel || !waiting.size || used >= limit || browser.document.hidden || !allowed(browser)) return
     const run = () => {
       cancel = null
-      if (browser.document.hidden || !allowed(browser)) return
+      if (navigating || browser.document.hidden || !allowed(browser)) return
       for (const [key, job] of waiting) {
         if (job.cost + used > limit) break
         waiting.delete(key)
@@ -46,7 +46,17 @@ export function createScheduler(browser) {
     running.get(key)?.controller.abort()
     running.delete(key)
   }
+  // Stop competing idle work while the router is still fetching the next view.
+  // Retain reads that the destination can adopt, even when both slots are busy.
+  function begin(to) {
+    navigating = true
+    reset(to)
+  }
   function navigate(to) {
+    navigating = false
+    reset(to)
+  }
+  function reset(to) {
     cancel?.()
     cancel = null
     limit = 2
@@ -65,5 +75,5 @@ export function createScheduler(browser) {
     limit=value
     pump()
   }
-  return { add, remove, navigate, resume:pump, prioritize, budget }
+  return { add, remove, begin, navigate, resume:pump, prioritize, budget }
 }

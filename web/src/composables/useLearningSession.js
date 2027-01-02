@@ -1,3 +1,4 @@
+import { isLearningSkill } from '../utils/learning.js'
 import { observeChanges } from '../stores/mutations.js'
 import { applyPosition } from '../stores/learningCatalog.js'
 import { watch } from 'vue'
@@ -9,11 +10,11 @@ import { createLearningSession } from '../stores/learningSession.js'
 
 export const learning = createLearningSession(api)
 observeChanges(event=>{
-  if ((event.remote || event.detached) && ['grammar','vocabulary'].includes(event.kind))
+  if ((event.remote || event.detached) && isLearningSkill(event.kind))
     learning.invalidateItem(event)
 })
 const destinations = new Set(['learning-unit', 'learning-item', 'learning-collection'])
-watch([() => auth.state.user?.id, () => auth.level], learning.clear, { flush: 'sync' })
+watch([() => auth.state.user?.id, () => auth.state.user?.session_scope, () => auth.level], learning.clear, { flush: 'sync' })
 
 export function useLearningSession() {
   onBeforeRouteLeave(to => {
@@ -28,6 +29,6 @@ export function rememberPosition(session, id) {
   session.last = id
   const row=session.index.get(id)
   if (!auth.state.user || !row) return
-  applyPosition(session.skill,row,auth.level)
-  positions.enqueue(session.skill,row.unit_id,id)
+  const seq=positions.enqueue(session.skill,row.unit_id,id)
+  applyPosition(session.skill,row,auth.level,seq)
 }

@@ -90,3 +90,21 @@ export function overlayLearning(rows,skill,level,summary) {
     row[edit.field]=edit.value
   }
 }
+
+// Apply pending edits on each page. Only the first page may receive additions.
+export function overlayFavorites(rows, state, section, level, selected, search) {
+  const questions = section === 'questions'
+  const key = questions ? 'question_id' : 'id'
+  const include = !state.pages && !search.trim() && (questions || selected === 'all' || selected === section)
+  const before = new Map(rows.map(row => [row[key], row.skill]))
+  overlayRows(rows, questions ? 'question' : section, level,
+    questions ? 'favorite' : 'is_favorite', include, selected)
+  function adjust(skill, delta) {
+    state.total = Math.max(0, state.total + delta)
+    if (questions && skill) state.counts[skill] = Math.max(0, (state.counts[skill] || 0) + delta)
+  }
+  for (const row of rows) {
+    if (!before.delete(row[key])) adjust(row.skill, 1)
+  }
+  for (const skill of before.values()) adjust(skill, -1)
+}

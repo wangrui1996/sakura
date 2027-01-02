@@ -31,20 +31,14 @@ func Register(a p.API) {
 			return nil, e
 		}
 		if b.Token == "" {
-			res, e := r.DB.ExecContext(r.Context(), `update console_settings set import_enabled=$1,modified=now() where not $1 or import_hash is not null`, b.Enabled)
-			if e != nil {
-				return nil, e
-			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				return nil, p.Bad("请设置导入令牌")
-			}
-			return true, nil
+			e := p.UpdateSetting(r.Context(), r.DB, p.Bad("请设置导入令牌"), `update console_settings set import_enabled=$1,modified=now() where not $1 or import_hash is not null`, b.Enabled)
+			return true, e
 		}
 		if len(b.Token) < 32 || len(b.Token) > 256 || strings.IndexFunc(b.Token, func(c rune) bool { return c < 33 || c > 126 }) >= 0 {
 			return nil, p.Bad("请输入 32–256 位可见 ASCII 字符")
 		}
 		sum := sha256.Sum256([]byte(b.Token))
-		_, e := r.DB.ExecContext(r.Context(), `update console_settings set import_enabled=$1,import_hash=$2,suffix=$3,modified=now(),last_used=null`, b.Enabled, sum[:], b.Token[len(b.Token)-4:])
+		e := p.UpdateSetting(r.Context(), r.DB, p.Conflict("导入配置不存在，请刷新"), `update console_settings set import_enabled=$1,import_hash=$2,suffix=$3,modified=now(),last_used=null`, b.Enabled, sum[:], b.Token[len(b.Token)-4:])
 		return true, e
 	})
 }

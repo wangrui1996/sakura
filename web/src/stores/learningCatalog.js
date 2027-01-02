@@ -1,24 +1,32 @@
+import { learningSkills as skills } from '../utils/learning.js'
+import { updateUnitProgress } from '../utils/progress.js'
 
 import { api } from '../api/client.js'
-import { createResources } from '../composables/useResource.js'
+import { createResources } from '../core/resource/useResource.js'
 import { adjustLearning, setRecent } from './dashboard.js'
 
 const catalogs = new Map()
-const skills = ['vocabulary','grammar']
 
 function catalog(level, personal) {
-  if (!catalogs.has(level)) {
+  const key=(personal?'user:':'public:')+level
+  if (!catalogs.has(key)) {
     const load = personal ? api.learningProgress : api.learningUnits
     const sections = Object.fromEntries(skills.map(skill => [skill,
       ['单元目录', [], rows => rows.filter(row => row.skill === skill)]]))
-    catalogs.set(level, createResources(sections, (keys, signal) =>
+    catalogs.set(key, createResources(sections, (keys, signal) =>
       load(keys.length === 1 ? {level, skill: keys[0]} : {level}, signal)))
   }
-  return catalogs.get(level)
+  return catalogs.get(key)
 }
 
 export function preloadCatalogs(level, personal, signal) {
   return catalog(level, personal).refresh(skills, false, signal)
+}
+
+// An explicit navigation may arrive before the home idle queue exists.
+// createResources reuses a running combined read or an unexpired section.
+export function prepareCatalog(level, personal, skill) {
+  return catalog(level, personal).refresh([skill], false, AbortSignal.timeout(15000))
 }
 
 export function useLearningCatalog(level, skill, personal) {
@@ -31,32 +39,29 @@ export function resetCatalogs() {
 }
 
 export function invalidatePractice(level,skill) {
-  if (level) return catalogs.get(level)?.invalidate([skill])
+  if (level) return catalogs.get('user:'+level)?.invalidate(skill?[skill]:undefined)
   for (const catalog of catalogs.values()) catalog.invalidate()
 }
 
 function changeUnit(skill, row, change) {
-  catalogs.get(row.level)?.update(skill, units =>
+  catalogs.get('user:'+row.level)?.update(skill, units =>
     units.map(unit => unit.id === row.unit_id ? change(unit) : unit))
 }
 
 export function applyProgress(skill, row, saved, targetLevel) {
   const learned = Number(saved.is_learned) - Number(!!row.is_learned)
   const favorite = Number(saved.is_favorite) - Number(!!row.is_favorite)
-  if (row.level === targetLevel) adjustLearning(skill, learned)
+  let completed
   changeUnit(skill, row, unit => {
-    const count = delta => Math.max(0, Math.min(unit.item_count, delta))
-    const learned_count = count(unit.learned_count + learned)
-    return {
-      ...unit, learned_count, favorite_count: count(unit.favorite_count + favorite),
-      completion_percent: unit.item_count ? 100 * learned_count / unit.item_count : 0,
-      is_completed: unit.item_count > 0 && learned_count === unit.item_count
-    }
+    const next = updateUnitProgress(unit, learned, favorite)
+    completed = Number(next.is_completed) - Number(!!unit.is_completed)
+    return next
   })
+  if (row.level === targetLevel) adjustLearning(skill, learned, favorite, completed)
 }
 
-export function applyPosition(skill, row, targetLevel) {
+export function applyPosition(skill, row, targetLevel, viewed_seq) {
   const viewed_at = new Date().toISOString()
-  changeUnit(skill, row, unit => ({ ...unit, viewed_at, last_item_id: row.id }))
+  changeUnit(skill, row, unit => ({ ...unit, viewed_at, viewed_seq, localPosition:true, last_item_id: row.id }))
   if (row.level === targetLevel) setRecent(skill, row, viewed_at)
 }

@@ -1,5 +1,5 @@
 import { preloadCatalogs } from '../stores/learningCatalog.js'
-import { papers, preferences, types } from '../stores/entryData.js'
+import { papers, preferences, types } from '../stores/catalogEntries.js'
 
 export function homeLayer(queue, page, level, personal) {
   page('learning')

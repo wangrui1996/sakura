@@ -8,10 +8,10 @@ import (
 )
 
 type Access struct {
-	Analysis    bool `json:"analysis"`
-	Audio       bool `json:"audio"`
-	Statistics  bool `json:"statistics"`
-	HistoryDays int  `json:"history_days"`
+	CanViewAnalysis   bool `json:"analysis"`
+	CanPlayAudio      bool `json:"audio"`
+	CanViewStatistics bool `json:"statistics"`
+	HistoryDays       int  `json:"history_days"`
 }
 
 func resolve(c membership.Settings, u p.User) Access {
@@ -21,12 +21,21 @@ func resolve(c membership.Settings, u p.User) Access {
 		b = membership.Benefits{Analysis: "public", Audio: "public", Statistics: "login"}
 	}
 	allowed := func(rule string) bool {
-		return rule == "public" || signed && (rule == "login" || u.Member)
+		switch rule {
+		case "public":
+			return true
+		case "login":
+			return signed
+		case "member":
+			return signed && u.Member
+		default:
+			return false
+		}
 	}
 	a := Access{
-		Analysis:   allowed(b.Analysis),
-		Audio:      allowed(b.Audio),
-		Statistics: signed && (b.Statistics == "login" || u.Member),
+		CanViewAnalysis:   allowed(b.Analysis),
+		CanPlayAudio:      allowed(b.Audio),
+		CanViewStatistics: signed && allowed(b.Statistics),
 	}
 	if signed && !u.Member {
 		a.HistoryDays = b.HistoryDays
@@ -48,8 +57,8 @@ func Detailed(next p.Handler) p.Handler {
 		if e != nil {
 			return nil, e
 		}
-		if !a.Statistics {
-			return nil, p.Failure{Status: 403, Msg: "详细学习统计需要会员权限"}
+		if !a.CanViewStatistics {
+			return nil, p.BusinessError(403, "MEMBERSHIP_REQUIRED", "详细学习统计需要会员权限")
 		}
 		return next(r)
 	}

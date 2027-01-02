@@ -3,6 +3,7 @@ package review
 import (
 	"sakura/server/internal/permission"
 	p "sakura/server/internal/platform"
+	"sakura/server/internal/question"
 	"slices"
 	"strconv"
 )
@@ -42,7 +43,7 @@ const historyColumns = `select a.id,a.without_listening,a.level,a.mode,a.status,
 const historyJoins = ` left join papers p on p.id=a.paper_id left join learning_units u on u.id=a.unit_id
  left join vocabulary_items v on v.id=a.vocabulary_id left join grammar_points g on g.id=a.grammar_id
  cross join lateral (select count(*) total,count(i.selected_option_id) answered,
- count(*) filter(where i.result='correct') correct from attempt_items i where i.attempt_id=a.id) c`
+ ` + question.CorrectCount + ` correct from attempt_items i where i.attempt_id=a.id) c`
 const visibleHistory = ` a.user_id=$1 and (a.status='active' or $2::int=0 or a.submitted_at>=now()-$2::int*interval '24 hours') and (not coalesce(a.practice_filter ? 'scope',false) or exists(select from attempt_items x where x.attempt_id=a.id and x.result is not null))`
 
 // 与累计统计共用结算范围，避免计入未批改的考试及重复试答。

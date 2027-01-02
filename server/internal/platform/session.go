@@ -85,8 +85,23 @@ func (r *Request) identify(private bool) error {
 			}
 		}
 	}
+	if r.User.Role == "" && r.Header.Get("X-Session-Scope") != "" {
+		timedOut := e == http.ErrNoCookie
+		// Only query expired records on a failed identity check. A token
+		// displaced by a newer login is no longer present in the table.
+		if !timedOut && len(r.SessionHash) > 0 {
+			const query = `select exists(select from user_sessions where token_hash=$1 and expires_at<=now())
+                or exists(select from admin_sessions where token_hash=$1 and expires_at<=now())`
+			if err := r.DB.QueryRowContext(r.Context(), query, r.SessionHash).Scan(&timedOut); err != nil {
+				return err
+			}
+		}
+		if timedOut {
+			return BusinessError(401, "SESSION_EXPIRED", "登录已过期，请重新登录")
+		}
+	}
 	if expected := r.Header.Get("X-Session-Scope"); expected != "" && expected != r.User.Scope {
-		return expired()
+		return SessionReplaced()
 	}
 	if private && r.User.Role == "admin" {
 		return Failure{403, "请使用学习账号"}

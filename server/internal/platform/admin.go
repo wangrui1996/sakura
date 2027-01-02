@@ -1,8 +1,10 @@
 package platform
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"net/http"
 	"os"
 	"strconv"
@@ -35,4 +37,23 @@ func (a API) AdminLimit(method, path string, n int64, h Handler) {
 func (r Request) Page() int {
 	n, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	return (min(1000000, max(1, n)) - 1) * 30
+}
+
+// UpdateSetting checks the singleton row and any preconditions in the UPDATE.
+// Callers can pass the guarded connection or an existing transaction.
+func UpdateSetting(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, rejected error, query string, args ...any) error {
+	res, err := db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return rejected
+	}
+	return nil
 }

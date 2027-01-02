@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { offsetsFor, rangeFor, rowAt } from '../utils/virtualRows.js'
+import { listBuffer, offsetsFor, rangeFor, rowAt } from '../utils/virtualRows.js'
 
 const props = defineProps({ rows: { type:Array, required:true }, estimate: { type:Number, default:80 } })
 const root = ref(null), heights = new Map()
@@ -13,7 +13,7 @@ const nodes = new Map()
 function update() {
   frame = null
   const y = -(root.value?.getBoundingClientRect().top || 0)
-  const next = rangeFor(offsets, y, innerHeight)
+  const next = rangeFor(offsets, y, innerHeight, listBuffer(innerWidth, innerHeight, props.estimate))
   if (Object.keys(next).some(k => next[k] !== range.value[k])) range.value = next
 }
 function schedule() {

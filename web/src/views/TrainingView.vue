@@ -12,7 +12,7 @@ import { practicePaper } from '../utils/practicePaper.js'
 import { usePracticeAudio } from '../composables/usePracticeAudio.js'
 import PaperFrame from '../components/PaperFrame.vue'
 import PracticeControls from '../components/PracticeControls.vue'
-import ExamAudio from '../components/ExamAudio.vue'
+import ExamAudio from '../features/attempt/components/ExamAudio.vue'
 const {personal,level,mode,specialized,types,filter,items,summary,answered,loading,saving,ready,done,error,
   init,more,reset,confirm,favorite,end}=usePractice()
 const labels={vocabulary:'文字・語彙',grammar:'文法',reading:'読解',listening:'聴解'}

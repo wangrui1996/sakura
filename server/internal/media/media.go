@@ -2,6 +2,7 @@ package media
 
 import (
 	"database/sql"
+	_ "embed"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,9 +13,13 @@ import (
 	"sakura/server/internal/storage"
 )
 
+//go:embed asset.sql
+var assetQuery string
+
 // 音频额外校验会员权益，字幕及未公开媒体仍校验作答归属。
 func Register(a p.API, root *storage.Store) {
-	a.Mux.HandleFunc("GET /api/v1/media/{id}", func(w http.ResponseWriter, r *http.Request) {
+	const route = "GET /api/v1/media/{id}"
+	a.Mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -22,23 +27,20 @@ func Register(a p.API, root *storage.Store) {
 			http.NotFound(w, r)
 			return
 		}
+		r, report := p.Measure(r, route)
+		w = &timedResponse{ResponseWriter: w, report: report}
 		req := p.Request{Request: r, DB: a.DB}
 		if err = a.Identify(&req); err != nil {
-			http.Error(w, "session unavailable", 500)
+			status := 500
+			var failure p.Failure
+			if errors.As(err, &failure) {
+				status = failure.Status
+			}
+			http.Error(w, "session unavailable", status)
 			return
 		}
 		var key, mime string
-		err = a.DB.QueryRowContext(r.Context(), `select ma.storage_key,ma.mime_type from media_assets ma
- where ma.id=$1 and exists(select 1 from material_media mm join questions q on q.material_id=mm.material_id
- where mm.asset_id=ma.id and q.status='published' and mm.role<>'subtitle')
- and not exists(select 1 from material_media mm where mm.asset_id=ma.id and mm.role='subtitle')`, id).Scan(&key, &mime)
-		if errors.Is(err, sql.ErrNoRows) && req.User.ID > 0 {
-			err = a.DB.QueryRowContext(r.Context(), `select ma.storage_key,ma.mime_type from media_assets ma join material_media mm on mm.asset_id=ma.id
- join questions q on q.material_id=mm.material_id join attempt_items ai on ai.question_id=q.id join attempts a on a.id=ai.attempt_id
- left join paper_items pi on pi.id=ai.paper_item_id left join paper_groups g on g.id=pi.group_id
- left join attempt_sections sec on sec.attempt_id=a.id and sec.paper_section_id=g.section_id
- where ma.id=$1 and a.user_id=$2 and (sec.id is null or (sec.started_at is not null and sec.submitted_at is null) or a.status='submitted') and (mm.role<>'subtitle' or ai.result is not null) limit 1`, id, req.User.ID).Scan(&key, &mime)
-		}
+		err = a.DB.QueryRowContext(r.Context(), assetQuery, id, req.User.ID).Scan(&key, &mime)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
@@ -53,7 +55,7 @@ func Register(a p.API, root *storage.Store) {
 				http.Error(w, "暂时无法读取配置", 500)
 				return
 			}
-			if !grant.Audio {
+			if !grant.CanPlayAudio {
 				http.Error(w, "无音频播放权限", 403)
 				return
 			}
@@ -79,3 +81,24 @@ func Register(a p.API, root *storage.Store) {
 		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	})
 }
+
+// Record the actual status (including 206 and 416) before streaming the body.
+type timedResponse struct {
+	http.ResponseWriter
+	report func(http.ResponseWriter, int)
+}
+
+func (w *timedResponse) WriteHeader(status int) {
+	if w.report != nil {
+		w.report(w.ResponseWriter, status)
+		w.report = nil
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *timedResponse) Write(data []byte) (int, error) {
+	if w.report != nil {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
+func (w *timedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -5,7 +5,7 @@ import { useRoute } from 'vue-router'
 import { auth } from '../stores/auth.js'
 import { learningNames, learningLevel, catalogPath, stateOptions } from '../utils/learning.js'
 import { useLearningSession } from '../composables/useLearningSession.js'
-import { useItemProgress } from '../composables/useLearning.js'
+import { useItemProgress } from '../composables/useItemProgress.js'
 import LearningPanel from '../components/LearningPanel.vue'
 
 const learning = useLearningSession()

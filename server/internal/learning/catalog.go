@@ -9,45 +9,10 @@ import (
 	"strings"
 )
 
-func Register(a p.API) {
-	a.Route("GET /api/v1/me/learning/positions", true, positions)
-	a.Route("PUT /api/v1/me/learning/positions", true, remember)
-	a.Route("GET /api/v1/learning/units", false, units)
-	a.Route("GET /api/v1/learning/units/{id}", false, unitDetail)
-	a.Route("GET /api/v1/learning/units/{id}/items", false, unitItems)
-	a.Route("GET /api/v1/learning/units/{id}/item-details", false, unitItemDetails)
-	a.Route("GET /api/v1/vocabulary/{id}/questions", false, func(r p.Request) (any, error) { return itemQuestions(r, vocabulary) })
-	a.Route("GET /api/v1/grammar/{id}/questions", false, func(r p.Request) (any, error) { return itemQuestions(r, grammar) })
-	a.Route("GET /api/v1/learning/units/{id}/questions", false, unitQuestions)
-	a.Route("GET /api/v1/vocabulary/{id}", false, func(r p.Request) (any, error) { return itemDetail(r, vocabulary) })
-	a.Route("GET /api/v1/grammar/{id}", false, func(r p.Request) (any, error) { return itemDetail(r, grammar) })
-	a.Route("GET /api/v1/me/learning/units", true, progressUnits)
-	a.Route("GET /api/v1/me/learning/statistics", true, statistics)
-	a.Route("GET /api/v1/me/vocabulary", true, func(r p.Request) (any, error) { return progressList(r, vocabulary) })
-	a.Route("PATCH /api/v1/me/vocabulary/{id}", true, func(r p.Request) (any, error) { return patchProgress(r, vocabulary) })
-	a.Route("GET /api/v1/me/grammar", true, func(r p.Request) (any, error) { return progressList(r, grammar) })
-	a.Route("PATCH /api/v1/me/grammar/{id}", true, func(r p.Request) (any, error) { return patchProgress(r, grammar) })
-}
-
-// All identifiers below are constants selected by server code, never user input.
-type itemKind struct {
-	table, progress, key, label, skill, columns string
-}
-
-var vocabulary = itemKind{"vocabulary_items", "user_vocabulary_progress", "vocabulary_id", "word", "vocabulary",
-	"i.id,i.unit_id,i.source_no,i.position,i.word,i.reading,i.accent,i.part_of_speech,i.meaning"}
-var grammar = itemKind{"grammar_points", "user_grammar_progress", "grammar_id", "pattern", "grammar",
-	"i.id,i.unit_id,i.source_no,i.position,i.pattern,i.reading,i.meaning"}
-
 // PracticeQueries shares the same eligibility and ordering for public questions and authenticated attempts.
 // The first query resolves the source level. The second is a FROM/WHERE fragment, with source ID $1.
 func PracticeQueries(kind string) (levelSQL, questionSQL string) {
-	switch kind {
-	case "vocabulary", "grammar":
-		k := vocabulary
-		if kind == "grammar" {
-			k = grammar
-		}
+	if k, err := kindFor(kind); err == nil {
 		levelSQL = "select u.level from " + k.table + " i join learning_units u on u.id=i.unit_id where i.id=$1"
 		questionSQL = k.questionSource("l." + k.key + "=$1")
 	}
@@ -60,10 +25,10 @@ func unitFilters(r p.Request) (string, string, error) {
 		return "", "", err
 	}
 	skill := r.URL.Query().Get("skill")
-	if skill != "" && skill != "vocabulary" && skill != "grammar" {
-		return "", "", p.Bad("无效学习类型")
+	if skill != "" {
+		_, err = kindFor(skill)
 	}
-	return level, skill, nil
+	return level, skill, err
 }
 
 func unitItems(r p.Request) (any, error) {

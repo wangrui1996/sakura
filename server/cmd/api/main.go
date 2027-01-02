@@ -18,6 +18,7 @@ import (
 	"sakura/server/internal/console"
 	"sakura/server/internal/dashboard"
 	"sakura/server/internal/learning"
+	"sakura/server/internal/maintenance"
 	"sakura/server/internal/media"
 	"sakura/server/internal/membership"
 	"sakura/server/internal/notice"
@@ -84,6 +85,7 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	go maintenance.Run(ctx, dataBase)
 	srv := &http.Server{Addr: env("LISTEN_ADDR", "127.0.0.1:8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
 	done := make(chan error, 1)
 	go func() { log.Printf("listening on %s", srv.Addr); done <- srv.ListenAndServe() }()

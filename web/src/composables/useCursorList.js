@@ -1,7 +1,7 @@
 import { reactive, onScopeDispose } from 'vue'
 
 // One independent request stream per section. A stale response cannot advance a new filter.
-export function useCursorList(fetchPage, key='id'){
+export function useCursorList(fetchPage, key='id', project){
   const empty=()=>({items:[],pages:0,total:0,counts:{},cursor:'',loading:false,error:''})
   const state=reactive(empty())
   let request, generation=0
@@ -19,6 +19,7 @@ export function useCursorList(fetchPage, key='id'){
       state.total=page.total??0
       state.counts=page.counts??{}
     }
+    project?.(page.items, state)
     for(const row of page.items){
       if(seen.has(row[key]))continue
       seen.add(row[key])

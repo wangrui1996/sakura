@@ -1,84 +1,116 @@
-// Keep one pending position per unit. Timers coalesce navigation, never answers.
-export function createPositionQueue({save, storage, online, warn, clock=globalThis}) {
-  const jobs=new Map()
-  let prefix, currentKey, seq=0
-  function persist(key,value) {
-    try {
-      if (value) storage().setItem(key,JSON.stringify(value))
-      else storage().removeItem(key)
-    } catch { /* In-memory queue remains available in private browsing. */ }
-  }
-  function storageMatches(key,value) {
-    try { return storage().getItem(key)===JSON.stringify(value) }
-    catch { return false }
-  }
-  function cancel(job) {
-    clock.clearTimeout(job.idle)
-    clock.clearTimeout(job.deadline)
-    job.deadline=null
-  }
-  async function flush(key,job) {
-    cancel(job)
-    if (!online() || jobs.get(key)!==job) return
-    if (job.running) { job.again=true; return }
-    const value=job.value
-    job.running=true
-    try {
-      await save(value.skill,value.id,value.seq)
-      if (jobs.get(key)!==job || job.value!==value) return
-      jobs.delete(key)
-      if (storageMatches(key,value)) persist(key,null)
-    } catch (error) {
-      if (jobs.get(key)===job && value===job.value && online()) {
-        if ([400,404].includes(error.status)) {
-          jobs.delete(key)
-          if (storageMatches(key,value)) persist(key,null)
-          return
-        }
-        warn()
-        job.idle=clock.setTimeout(()=>flush(key,job),30000)
-      }
-    } finally {
-      job.running=false
-      if (job.again && jobs.get(key)===job && job.value!==value) void flush(key,job)
-      job.again=false
+import { isLearningSkill } from '../utils/learning.js'
+import { failureKind,retryTime } from '../api/retryPolicy.js'
+import { records } from '../utils/storage.js'
+
+// One in-flight batch per login. A response acknowledges only the exact
+// observations sent, never a newer position enqueued during the request.
+export function createPositionQueue({save,storage,online,warn,clock=globalThis,now=Date.now}) {
+  const db=records(storage)
+  const pending=new Map()
+  let prefix, seq=0, idle, deadline, running, generation=0
+  let failures=0,retryAt=0,limited=false,blocked=false
+  function acknowledge(batch) {
+    for (const [key,value] of batch) {
+      if (pending.get(key)!==value) continue
+      pending.delete(key)
+      db.remove(key,value)
     }
   }
-  function flushAll() {
-    for (const [key,job] of jobs) void flush(key,job)
+  function reconnect() {
+    if (!limited) retryAt=0
+    return flushAll()
   }
-  function connect(user) {
-    for (const job of jobs.values()) cancel(job)
-    jobs.clear()
-    currentKey=null
-    prefix=user==null ? null : 'sakura.position.'+user+'.'
-    if (!prefix) return
-    try {
-      const db=storage()
-      for (let i=0;i<db.length;i++) {
-        const key=db.key(i)
-        if (!key?.startsWith(prefix)) continue
-        let value
-        try { value=JSON.parse(db.getItem(key)) } catch { continue }
-        if (Number.isSafeInteger(value?.id) && ['grammar','vocabulary'].includes(value.skill))
-          jobs.set(key,{value})
+  function cancel() {
+    clock.clearTimeout(idle)
+    clock.clearTimeout(deadline)
+    idle=deadline=null
+  }
+  function flushAll() {
+    cancel()
+    db.recover()
+    if (blocked || !online() || !pending.size) return
+    if (retryAt>now()) {
+      idle=clock.setTimeout(flushAll,Math.min(retryAt-now(),2147483647))
+      return
+    }
+    const ticket=generation
+    if (running) return running.then(()=>ticket===generation && pending.size && idle==null ? flushAll() : undefined)
+    running=drain(ticket).finally(()=>{ if (ticket===generation) running=null })
+    return running
+  }
+  async function drain(ticket) {
+    while (ticket===generation && online() && pending.size) {
+      const batch=[...pending].slice(0,50)
+      try {
+        await save(batch.map(([,value])=>value))
+      } catch (error) {
+        if (ticket!==generation) return
+        const kind=failureKind(error)
+        if (error.status===400 && Array.isArray(error.invalidIndices)) {
+          const invalid=batch.filter((_,i)=>error.invalidIndices.includes(i))
+          if (invalid.length) {
+            acknowledge(invalid)
+            warn('已跳过无效浏览位置，其余位置继续同步')
+            continue
+          }
+        }
+        if (kind==='cancelled') return
+        if (kind==='session' || kind==='forbidden' || kind==='invalid' || kind==='conflict') {
+          blocked=true
+          cancel()
+          if (kind!=='session') warn(error.message || '浏览位置同步已暂停')
+          return
+        }
+        limited=kind==='limited'
+        retryAt=retryTime(error,++failures,now())
+        cancel()
+        if (online()) {
+          if (failures===1) warn('浏览位置暂未同步，将自动重试')
+          idle=clock.setTimeout(flushAll,Math.min(retryAt-now(),2147483647))
+        }
+        return
       }
-    } catch {}
-    flushAll()
+      if (ticket!==generation) return
+      retryAt=failures=0
+      limited=false
+      acknowledge(batch)
+      if (pending.size<50 && deadline!=null) return
+    }
+  }
+  function connect(scope) {
+    generation++
+    cancel()
+    running=null
+    pending.clear()
+    retryAt=failures=0
+    limited=blocked=false
+    prefix=scope==null ? null : 'sakura.position.'+scope+'.'
+    if (!prefix) return
+    for (const key of db.keys(prefix)) {
+      const value=db.get(key)
+      if (!Number.isSafeInteger(value?.id) || value.id<1 || !Number.isSafeInteger(value.viewed_seq)
+          || value.viewed_seq<1 || !isLearningSkill(value.skill)) {
+        db.remove(key)
+        continue
+      }
+      seq=Math.max(seq,value.viewed_seq)
+      pending.set(key,value)
+    }
+    return flushAll()
   }
   function enqueue(skill,unit,id) {
     if (!prefix) return
     const key=prefix+unit
-    if (currentKey!==key && jobs.has(currentKey)) void flush(currentKey,jobs.get(currentKey))
-    currentKey=key
-    const job=jobs.get(key) || {}
     seq=Math.max(seq+1,Math.floor((performance.timeOrigin+performance.now())*1000))
-    job.value={skill,id,seq}
-    jobs.set(key,job)
-    persist(key,job.value)
-    clock.clearTimeout(job.idle)
-    job.idle=clock.setTimeout(()=>flush(key,job),2000)
-    job.deadline??=clock.setTimeout(()=>flush(key,job),15000)
+    const value={skill,id,viewed_seq:seq}
+    pending.set(key,value)
+    db.set(key,value)
+    if (blocked || !online()) return seq
+    if (pending.size>=50) { void flushAll(); return seq }
+    clock.clearTimeout(idle)
+    idle=clock.setTimeout(flushAll,2000)
+    deadline??=clock.setTimeout(flushAll,15000)
+    return seq
   }
-  return {connect,flushAll,enqueue}
+  return {connect,flushAll,enqueue,reconnect}
 }

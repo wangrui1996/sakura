@@ -36,8 +36,11 @@ func save(section string) p.Handler {
 		if section == "contact" {
 			patch = map[string]any{"Contact": c.Contact, "Email": c.Email, "ContactText": c.ContactText}
 		}
-		data, _ := json.Marshal(patch)
-		_, e := r.DB.ExecContext(r.Context(), "update console_settings set site=site||$1::jsonb", data)
+		data, err := json.Marshal(patch)
+		if err != nil {
+			return nil, err
+		}
+		e := p.UpdateSetting(r.Context(), r.DB, p.Conflict("站点配置不存在，请刷新"), "update console_settings set site=site||$1::jsonb", data)
 		return true, e
 	}
 }

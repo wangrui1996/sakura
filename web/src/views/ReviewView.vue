@@ -1,122 +1,25 @@
 <script setup>
-import { useChanges, overlayRows, publishChange } from '../stores/mutations.js'
+import { useFavorite } from '../composables/useFavorite.js'
 import {ask,toast} from '../stores/feedback.js'
-import {useListMemory} from '../composables/useListMemory.js'
-import {useCursorList} from '../composables/useCursorList.js'
+import { useReviewLists } from '../composables/useReviewLists.js'
 import LoadMore from '../components/LoadMore.vue'
-import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api/client.js'
 import { auth } from '../stores/auth.js'
-import { dateText, skills } from '../utils/domain.js'
-import { isNumberTitle } from '../utils/examPaper.js'
-import { useItemProgress } from '../composables/useLearning.js'
-import JapaneseText from '../components/JapaneseText.vue'
-import ReviewExplanation from '../components/ReviewExplanation.vue'
+import ReviewQuestionList from '../components/ReviewQuestionList.vue'
+import { skills } from '../utils/domain.js'
+import { useItemProgress } from '../composables/useItemProgress.js'
 import PageState from '../components/PageState.vue'
 import LearningItemList from '../components/LearningItemList.vue'
 
 const route=useRoute(), kind=route.params.kind, mistakes=kind==='mistakes'
 const level=auth.level
+const { removeFavorite } = useFavorite(null, () => level)
 const tabs={all:'全部',...skills,vocabulary:'词汇'}
-const selected=ref('all')
 const actionError=ref('')
 const {error:topicError,update}=useItemProgress()
-const search=ref(''),min=ref(0),days=ref(0),order=ref('recent')
-const loading=ref(true),error=ref('')
-const filters=computed(()=>({
-  level,skill:selected.value,order:order.value,
-  ...(mistakes?{min_wrong:min.value,days:days.value}:{q:search.value.trim()})
-}))
-function section(name){
-  return useCursorList((cursor,signal)=>mistakes
-    ?api.mistakes({...filters.value,cursor},signal)
-    :api.favorites({...filters.value,section:name,cursor},signal),
-    name==='questions'?'question_id':'id')
-}
-const questions=section('questions')
-const entries=mistakes?{}:{vocabulary:section('vocabulary'),grammar:section('grammar')}
-const lists={questions,...entries}
-let depths={}
-const pages=computed({
-  get:()=>Object.fromEntries(Object.entries(lists).map(([key,list])=>[key,list.pages])),
-  set:value=>{depths=value}
-})
-const restore=useListMemory({selected,search,min,days,order,pages},['learning-item','personal-training'])
-function count(skill){
-  const n=skill==='all'?Object.values(questions.counts).reduce((a,b)=>a+b,0):questions.counts[skill]||0
-  return n+(skill==='all'?Object.values(entries).reduce((a,b)=>a+b.total,0):entries[skill]?.total||0)
-}
-const incomplete=computed(()=>Object.values(lists).some(list=>!list.pages))
-let controller,timer
-function invalidate(){
-  clearTimeout(timer)
-  controller?.abort()
-  for(const list of Object.values(lists))list.reset()
-  loading.value=true
-  error.value=''
-}
-async function load(saved={}){
-  invalidate()
-  const {signal}=controller=new AbortController()
-  try{
-    if(mistakes)await questions.next()
-    else{
-      const data=await api.favorites(filters.value,signal)
-      if(signal.aborted)return
-      for(const [name,list] of Object.entries(lists)){
-        if(data[name]) {
-          const page=data[name]
-          const before=page.items.length
-          if (name==='questions') {
-            const original=new Set(page.items.map(row=>row.question_id))
-            overlayRows(page.items,'question',level,'favorite',!search.value,selected.value)
-            for (const row of page.items) {
-              if (!original.has(row.question_id) && row.skill && page.counts)
-                page.counts[row.skill]=(page.counts[row.skill]||0)+1
-            }
-            page.total=Math.max(0,page.total+page.items.length-before)
-          } else {
-            overlayRows(page.items,name,level,'is_favorite',!search.value && (selected.value==='all'||selected.value===name))
-            page.total=Math.max(0,page.total+page.items.length-before)
-          }
-          list.accept(page)
-        }
-        else list.error='该分类暂时加载失败'
-      }
-    }
-    if(signal.aborted)return
-    await Promise.all(Object.entries(lists).map(([name,list])=>list.fill(saved[name]||1)))
-  }catch(e){if(!signal.aborted)error.value=e.message}
-  finally{if(!signal.aborted)loading.value=false}
-}
-const changed=new Set()
-let refreshTimer
-useChanges(event=>{
-  if ((!event.remote && !event.detached) || mistakes!==(event.kind==='mistake')) return
-  if (event.level && event.level!==level) return
-  const list=mistakes || event.kind==='question' ? questions : entries[event.kind]
-  if (!list) return
-  changed.add(list)
-  clearTimeout(refreshTimer)
-  refreshTimer=setTimeout(()=>{
-    if (loading.value) { void load(); changed.clear(); return }
-    for (const section of changed) {
-      const depth=Math.max(section.pages,1)
-      section.reset()
-      void section.fill(depth)
-    }
-    changed.clear()
-  },100)
-})
-onBeforeUnmount(()=>clearTimeout(refreshTimer))
-watch([selected,min,days,order],()=>load())
-watch(search,()=>{
-  invalidate()
-  timer=setTimeout(()=>load(),300)
-})
-onMounted(async()=>{await load(depths);restore()})
-onBeforeUnmount(invalidate)
+const { selected, search, min, days, order, loading, error, load, questions, entries, count, incomplete } = useReviewLists(mistakes,level)
 function training(id){
   const query=selected.value==='all'?{}:{skill:selected.value}
   if(mistakes)Object.assign(query,{min_wrong:min.value,days:days.value,order:order.value})
@@ -140,8 +43,9 @@ async function remove(row){
   try{
     if(mistakes)await api.resolve(row.question_id)
     else {
-      await api.favorite(row.question_id,false)
-      publishChange({kind:'question',id:row.question_id,field:'favorite',value:false})
+      const result = await removeFavorite(row)
+      if (!result || result.detached) return
+      if (result.error) throw result.error
     }
     toast(mistakes?'已标记掌握':'已取消收藏')
     const current=questions.items.find(item=>item.question_id===row.question_id)
@@ -192,24 +96,7 @@ async function remove(row){
       </section>
       <LoadMore v-else-if="list.error || list.loading" :list="list"/>
     </template>
-    <section v-if="questions.total">
-      <h2>{{mistakes?'待复习试题':'收藏试题'}} · {{questions.total}}</h2>
-      <div class="panel">
-        <div v-for="row in questions.items" :key="row.question_id" v-show="!row.removing" class="list-row review-row">
-          <div>
-            <span class="pill">{{row.type_name || row.type_code}}</span>
-            <small>{{[row.source_title,row.material_title,row.item_no && '第 '+row.item_no+' 题'].filter(Boolean).join(' · ')}}</small>
-            <p><JapaneseText v-if="row.prompt && !isNumberTitle(row.prompt)" :item="row" standalone />
-              <span v-else>{{row.material_title||'材料题'}}</span></p>
-            <small>{{mistakes?`答错 ${row.wrong_count} 次 · ${dateText(row.last_wrong_at)}`:dateText(row.created_at)}}</small>
-          </div>
-          <RouterLink class="primary button" :to="training(row.question_id)">单题练习</RouterLink>
-          <button class="secondary" :disabled="row.removing" @click="remove(row)">{{mistakes?'标记已掌握':'取消收藏'}}</button>
-          <ReviewExplanation v-if="mistakes" :id="row.question_id"/>
-        </div>
-      </div>
-    </section>
-    <LoadMore :list="questions" :auto="mistakes"/>
+    <ReviewQuestionList :list="questions" :mistakes="mistakes" :training="training" @remove="remove"/>
   </PageState>
 </template>
 <style scoped>
@@ -217,8 +104,8 @@ async function remove(row){
 .categories button{background:transparent;color:#50655b;border:0;padding:8px 10px}
 .categories button[aria-pressed=true]{background:var(--green-light);color:var(--green)}
 .categories small{display:inline;margin-left:4px;color:inherit}
-.review-row{flex-wrap:wrap}
-.review-row>div{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
-.review-row p{font-size:18px;margin:8px 0}
-.review-row small{color:var(--muted)}
+@media(max-width:540px){
+  .categories button{min-height:44px}
+  .list-toolbar>.button{width:100%}
+}
 </style>

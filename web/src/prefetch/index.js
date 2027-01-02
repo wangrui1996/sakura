@@ -1,3 +1,4 @@
+import { lifecycle } from '../stores/pageLifecycle.js'
 import { onBeforeUnmount, watch, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { createScheduler, allowed } from './scheduler.js'
@@ -6,15 +7,23 @@ let queue
 const revision=ref(0)
 export function installPrefetch(router) {
   queue = createScheduler(window)
-  router.afterEach((to, from, failure) => {
-    if (!failure) queue.navigate(to)
-    else revision.value++
+  let pending
+  function finish(to, failed) {
+    if (pending && pending !== to) return
+    pending = undefined
+    queue.navigate(failed ? router.currentRoute.value : to)
+    if (failed) revision.value++
+  }
+  router.beforeEach(to => {
+    pending = to
+    queue.begin(to)
   })
+  router.afterEach((to, from, failure) => finish(to, !!failure))
+  router.onError((error, to) => finish(to, true))
   function replan() {
     if (allowed(window)) revision.value++
   }
-  window.addEventListener('online',replan)
-  document.addEventListener('visibilitychange', queue.resume)
+  lifecycle().subscribe({priority:4,resume:({reason})=>{if(reason==='online') replan();queue.resume()}})
   navigator.connection?.addEventListener?.('change', replan)
 }
 export function resetPrefetch() { queue?.navigate() }

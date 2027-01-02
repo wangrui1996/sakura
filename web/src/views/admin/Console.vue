@@ -23,7 +23,7 @@ const { data, busy, error, msg, page, load } = setup(section)
 const stats = {
   total: '注册用户',
   today: '今日新增',
-  online: '当前在线',
+  online: '近 5 分钟活跃',
   active: '今日活跃',
   verified: '已验证邮箱',
   members: '有效会员',
@@ -71,7 +71,7 @@ async function logout() {
             </div>
           </div>
           <div class="bar">
-            <small>在线统计最近 5 分钟有活动的账号，今日按北京时间计算。</small
+            <small>活跃统计不包含后台心跳，今日按北京时间计算。</small
             ><button class="secondary" @click="load()">刷新</button>
           </div></template
         >

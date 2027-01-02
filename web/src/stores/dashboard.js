@@ -1,5 +1,6 @@
+import { updateProgress } from '../utils/progress.js'
 import { api } from '../api/client.js'
-import { createResources } from '../composables/useResource.js'
+import { createResources } from '../core/resource/useResource.js'
 
 const definitions = {
   learning: ['学习进度', []],
@@ -32,13 +33,12 @@ export function resetDashboard() {
 export function invalidateDashboard(keys) {
   home?.invalidate(keys)
 }
-export function adjustLearning(skill, delta) {
-  if (!delta) return
-  home?.update('learning', rows => rows.map(row => {
-    if (row.skill !== skill) return row
-    const learned = Math.min(row.total, Math.max(0, row.learned + delta))
-    return { ...row, learned, completion_percent: row.total ? 100 * learned / row.total : 0 }
-  }))
+export function adjustLearning(skill, learned, favorite, completed) {
+  if (!learned && !favorite) return
+  // A direct link may not have a catalog to determine the completion transition.
+  if (learned && completed == null) return invalidateDashboard(['learning'])
+  home?.update('learning', rows => rows.map(row => row.skill === skill
+    ? updateProgress(row, learned, favorite, completed) : row))
 }
 export function setRecent(skill, row, viewed_at) {
   home?.update('positions', rows => [{

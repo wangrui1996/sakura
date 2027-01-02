@@ -1,6 +1,7 @@
 package review
 
 import (
+	"encoding/json"
 	"sakura/server/internal/learning"
 	p "sakura/server/internal/platform"
 	"slices"
@@ -19,7 +20,7 @@ func collection(r p.Request, wrong bool) (any, error) {
 		skill = ""
 	}
 	term := strings.TrimSpace(v.Get("q"))
-	if !slices.Contains([]string{"", "reading", "listening", "grammar", "vocabulary"}, skill) || len([]rune(term)) > 128 {
+	if (skill != "" && skill != "reading" && skill != "listening" && !learning.IsSkill(skill)) || len([]rune(term)) > 128 {
 		return nil, p.Bad("分类或关键词无效")
 	}
 	if wrong {
@@ -31,7 +32,7 @@ func collection(r p.Request, wrong bool) (any, error) {
 		}
 		section = "questions"
 	} else if !slices.Contains([]string{"", "recent", "sequence"}, order) ||
-		!slices.Contains([]string{"", "questions", "grammar", "vocabulary"}, section) ||
+		(section != "" && section != "questions" && !learning.IsSkill(section)) ||
 		section == "" && v.Get("cursor") != "" {
 		return nil, p.Bad("收藏筛选无效")
 	}
@@ -44,7 +45,7 @@ func collection(r p.Request, wrong bool) (any, error) {
 		size = 10
 	}
 	var jobs []p.Section
-	for _, name := range []string{"questions", "vocabulary", "grammar"} {
+	for _, name := range append([]string{"questions"}, learning.Skills()...) {
 		if section != "" && section != name {
 			continue
 		}
@@ -116,6 +117,9 @@ func questionPage(r p.Request, w p.Window, level, skill, term, order string, wro
 		}
 		if e = rows.Err(); e != nil {
 			return p.Page{}, e
+		}
+		if total == 0 {
+			return p.Page{Total: &total, Counts: counts, Items: []json.RawMessage{}}, nil
 		}
 	}
 	if skill != "" {

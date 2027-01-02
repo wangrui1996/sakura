@@ -43,7 +43,7 @@ func Register(a p.API) {
  from available_papers p where kind in ('past','mock') and level=$1 and ($2='' or kind=$2) and ($3::int is null or exam_year=$3) and ($4::int is null or exam_month=$4)
  )
  select p.*,`+attemptSummary("active")+` as active,`+attemptSummary("submitted")+` as submitted
- from catalog p order by exam_year desc nulls last,exam_month desc nulls last,id desc`, level, kind, year, month, grant.Audio, r.User.ID, grant.HistoryDays)
+ from catalog p order by exam_year desc nulls last,exam_month desc nulls last,id desc`, level, kind, year, month, grant.CanPlayAudio, r.User.ID, grant.HistoryDays)
 	})
 	a.Route("GET /api/v1/papers/{id}", false, detail)
 }
@@ -61,7 +61,7 @@ func detail(r p.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	full := grant.Audio && r.URL.Query().Get("written_only") != "1"
+	full := grant.CanPlayAudio && r.URL.Query().Get("written_only") != "1"
 	return p.Object(r.Context(), r.DB, `with layout as (
    select l.*,q.material_id,
           row_number() over(partition by section_id order by group_pos,item_pos,paper_item_id) as section_no,

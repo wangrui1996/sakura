@@ -164,7 +164,7 @@ function reset() {
     </div>
     <div v-if="selected">
       <strong>{{ selected.login_name }} · {{ selected.email }}</strong>
-      <p>最近活跃　{{ date(selected.last_active_at) }}</p>
+      <p>最近操作（不含心跳）　{{ date(selected.last_active_at) }}</p>
       <p>会员到期　{{ date(selected.membership_expires_at) }}</p>
       <button class="text-button" @click="selected = null">收起</button>
     </div>
